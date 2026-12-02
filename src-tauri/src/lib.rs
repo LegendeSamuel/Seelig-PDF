@@ -323,13 +323,21 @@ fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
     false
 }
 
+fn has_updater_pubkey(plugins: &std::collections::HashMap<String, serde_json::Value>) -> bool {
+    plugins
+        .get("updater")
+        .and_then(|v| v.get("pubkey"))
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(AppPathState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let state = app.state::<AppPathState>();
             let opened = register_existing_pdf_paths(&args[1..], &state);
@@ -342,6 +350,9 @@ pub fn run() {
             }
         }))
         .setup(|app| {
+            if has_updater_pubkey(&app.config().plugins.0) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let args: Vec<String> = std::env::args().skip(1).collect();
             let state = app.state::<AppPathState>();
             let opened = register_existing_pdf_paths(&args, &state);
@@ -419,5 +430,18 @@ mod tests {
         assert!(is_allowed_navigation_url(&local));
         let evil = tauri::Url::parse("https://evil.example/phish").unwrap();
         assert!(!is_allowed_navigation_url(&evil));
+    }
+
+    #[test]
+    fn detects_updater_pubkey_presence() {
+        let mut plugins = std::collections::HashMap::new();
+        plugins.insert("updater".to_string(), serde_json::json!({ "endpoints": [] }));
+        assert!(!has_updater_pubkey(&plugins));
+
+        plugins.insert("updater".to_string(), serde_json::json!({ "pubkey": "  " }));
+        assert!(!has_updater_pubkey(&plugins));
+
+        plugins.insert("updater".to_string(), serde_json::json!({ "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6..." }));
+        assert!(has_updater_pubkey(&plugins));
     }
 }

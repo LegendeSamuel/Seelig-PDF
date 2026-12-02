@@ -18,6 +18,7 @@ import {
 } from './tab-store.js';
 import { createPdfViewport } from './pdf-viewport.js';
 import { searchPdfDocument } from './search.js';
+import { createPrintDialogController } from './print-dialog.js';
 
 function wireRovingFocusFallback(container, getItems, orientation = 'horizontal') {
   if (typeof HTMLElement === 'undefined' || 'focusGroup' in HTMLElement.prototype) return;
@@ -114,6 +115,11 @@ export function createReaderView({
     onError: (msg) => announceAlert(msg)
   });
 
+  const printDialog = createPrintDialogController({
+    onAnnouncePolite: announcePolite,
+    onAnnounceAlert: announceAlert
+  });
+
   // 1. Tab Bar
   const tabList = el('div', {
     className: 'reader-tablist',
@@ -181,6 +187,15 @@ export function createReaderView({
     title: 'Vollansicht (F11)',
     onClick: () => setFullscreenReading(!fullscreenMode, { requestNative: true })
   }, 'Vollansicht');
+
+  const btnPrint = el('button', {
+    type: 'button',
+    id: 'reader-print-btn',
+    className: 'tb-btn',
+    disabled: true,
+    title: 'Drucken & Seitenlayout (Strg+P)',
+    onClick: () => handlePrint()
+  }, svgIcon('printer', 16), 'Drucken');
 
   const fullscreenExitBtn = el(
     'button',
@@ -330,6 +345,7 @@ export function createReaderView({
     el(
       'div',
       { className: 'reader-tool-group', role: 'group', 'aria-label': 'Werkzeuge' },
+      btnPrint,
       handoffSelect
     )
   );
@@ -503,6 +519,7 @@ export function createReaderView({
     const hasTabs = tabStore.state.tabs.length > 0;
     emptyState.hidden = hasTabs;
     bodyGrid.hidden = !hasTabs;
+    btnPrint.disabled = !hasTabs;
     sidebar.hidden = !prefs.sidebarOpen;
     const isSplit = tabStore.state.splitMode !== 'off' && hasTabs;
     secondaryPane.hidden = !isSplit;
@@ -900,20 +917,7 @@ export function createReaderView({
     const tab = tabStore.getActiveTab();
     if (!tab) return;
     const doc = await ensurePdfDocForTab(tab);
-    const stage = document.getElementById('print-stage');
-    if (!stage) {
-      window.print();
-      return;
-    }
-    clear(stage);
-    const maxPrintPages = Math.min(doc.numPages, 80);
-    for (let p = 1; p <= maxPrintPages; p++) {
-      const c = document.createElement('canvas');
-      await renderPdfPageToCanvas(doc, p, c, { scale: 1.75, rotation: tab.rotation });
-      stage.appendChild(c);
-    }
-    window.addEventListener('afterprint', () => clear(stage), { once: true });
-    window.print();
+    await printDialog.open({ tab, doc });
   }
 
   function onKeyDown(e) {
@@ -1011,6 +1015,7 @@ export function createReaderView({
       }
       primaryViewport.destroy();
       secondaryViewport.destroy();
+      printDialog.close();
       for (const [, doc] of pdfDocsCache) {
         await destroyPdfDoc(doc);
       }

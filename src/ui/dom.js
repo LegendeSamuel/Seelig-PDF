@@ -35,7 +35,12 @@ const ICON_PATHS = {
   diff: ['M4 5h7v14H4z', 'M13 5h7v14h-7z', 'M7 10h1', 'M16 10h1', 'M16 14h1'],
   search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M20 20l-3.5-3.5'],
   upload: ['M12 16V4', 'M7 9l5-5 5 5', 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2'],
-  download: ['M12 4v12', 'M7 11l5 5 5-5', 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2']
+  download: ['M12 4v12', 'M7 11l5 5 5-5', 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2'],
+  printer: [
+    'M6 9V3h12v6',
+    'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2',
+    'M6 14h12v7H6z'
+  ]
 };
 
 export function svgIcon(name, size = 20) {

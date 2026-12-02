@@ -65,8 +65,8 @@ export async function getPdfPageCount(bytes, { password } = {}) {
   }
 }
 
-function clampViewportScale(page, requestedScale) {
-  const base = page.getViewport({ scale: 1 });
+function clampViewportScale(page, requestedScale, effectiveRotation = 0) {
+  const base = page.getViewport({ scale: 1, rotation: effectiveRotation });
   let scale = requestedScale;
   const maxDimScale = Math.min(MAX_CANVAS_DIM / base.width, MAX_CANVAS_DIM / base.height);
   if (scale > maxDimScale) scale = maxDimScale;
@@ -80,15 +80,46 @@ function clampViewportScale(page, requestedScale) {
 export async function renderPdfPageToCanvas(doc, pageNumber, canvas, { scale = 1.5, rotation = 0 } = {}) {
   const page = await doc.getPage(pageNumber);
   try {
-    const safeScale = clampViewportScale(page, scale);
-    const viewport = page.getViewport({ scale: safeScale, rotation });
+    const effectiveRotation = (((Number(page.rotate) || 0) + (Number(rotation) || 0)) % 360 + 360) % 360;
+    const baseVp = page.getViewport({ scale: 1, rotation: effectiveRotation });
+    const safeScale = clampViewportScale(page, scale, effectiveRotation);
+    const viewport = page.getViewport({ scale: safeScale, rotation: effectiveRotation });
     canvas.width = Math.max(1, Math.floor(viewport.width));
     canvas.height = Math.max(1, Math.floor(viewport.height));
     const ctx = canvas.getContext('2d', { willReadFrequently: false });
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx, viewport }).promise;
-    return { width: canvas.width, height: canvas.height, ptWidth: page.view[2] - page.view[0], ptHeight: page.view[3] - page.view[1] };
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      ptWidth: baseVp.width,
+      ptHeight: baseVp.height,
+      userUnit: Number(page.userUnit) || 1,
+      effectiveRotation
+    };
+  } finally {
+    page.cleanup();
+  }
+}
+
+export async function getPdfPagePhysicalSizeMm(doc, pageNumber, extraRotation = 0) {
+  const page = await doc.getPage(pageNumber);
+  try {
+    const intrinsicRotation = Number(page.rotate) || 0;
+    const effectiveRotation = (((intrinsicRotation + (Number(extraRotation) || 0)) % 360) + 360) % 360;
+    const vp = page.getViewport({ scale: 1, rotation: effectiveRotation });
+    const userUnit = Number(page.userUnit) || 1;
+    const ptToMm = 25.4 / 72;
+    return {
+      widthMm: vp.width * userUnit * ptToMm,
+      heightMm: vp.height * userUnit * ptToMm,
+      ptWidth: vp.width,
+      ptHeight: vp.height,
+      userUnit,
+      intrinsicRotation,
+      effectiveRotation
+    };
   } finally {
     page.cleanup();
   }

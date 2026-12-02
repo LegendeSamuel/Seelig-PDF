@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
+import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { createCleanSamplePdf } from '../fixtures/malicious-pdfs.js';
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), 'tests', 'screenshots');
@@ -160,6 +161,107 @@ test.describe('Seelig PDF Reader, Split-View, Search, Handoff & Security', () =>
     await page.goto('/#/');
     const ghLink = page.locator('#app-root a[href="https://github.com/LegendeSamuel/Seelig-PDF/releases"]').first();
     await expect(ghLink).toBeVisible();
+
+    expect(externalRequests).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('opens print layout dialog for an A5 label on A4 with actual size, centering, and manual X/Y placement', async ({ page }) => {
+    const externalRequests = [];
+    const errors = [];
+
+    page.on('request', (req) => {
+      const url = req.url();
+      if (!url.startsWith('http://127.0.0.1:4173/') && !url.startsWith('blob:') && !url.startsWith('data:')) {
+        externalRequests.push(url);
+      }
+    });
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        const text = msg.text();
+        if (/Content Security Policy|TrustedScriptURL|Trusted Type|unsafe/i.test(text)) {
+          errors.push(`console.error: ${text}`);
+        }
+      }
+    });
+
+    // Create exact A5 label PDF (148 x 210 mm = 419.53 x 595.28 pt)
+    const labelDoc = await PDFDocument.create();
+    const font = await labelDoc.embedFont(StandardFonts.HelveticaBold);
+    const labelPage = labelDoc.addPage([419.53, 595.28]);
+    labelPage.drawText('SEELIG A5 VERSANDLABEL', { x: 40, y: 520, size: 18, font });
+    const labelBytes = await labelDoc.save();
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/#/reader');
+    await expect(page.locator('#reader-heading')).toBeAttached();
+
+    await page.setInputFiles('#reader-open-input', {
+      name: 'a5-label.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from(labelBytes)
+    });
+
+    await expect(page.locator('.reader-page-canvas').first()).toBeVisible();
+    await expect(page.locator('#reader-print-btn')).toBeEnabled();
+
+    // Open print layout dialog via Ctrl+P
+    await page.keyboard.press('Control+p');
+    const dialog = page.locator('#print-dialog');
+    await expect(dialog).toBeVisible();
+
+    // Verify defaults: A4 paper, actual size (100%), centered on sheet
+    await expect(page.locator('#print-paper-format')).toHaveValue('A4');
+    await expect(page.locator('input[name="scaleMode"][value="actual"]')).toBeChecked();
+    await expect(page.locator('input[name="positionMode"][value="center"]')).toBeChecked();
+
+    await expect(page.locator('.print-meta-grid')).toContainText('DIN A5');
+    await expect(page.locator('.print-meta-grid')).toContainText('100 %');
+    await expect(page.locator('.print-meta-grid')).toContainText('X 31,0 mm · Y 43,5 mm');
+    await expect(page.locator('#print-offset-x')).toHaveValue('31');
+    await expect(page.locator('#print-offset-y')).toHaveValue('43.5');
+
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '11-reader-print-dialog.png') });
+
+    // Switch to manual X/Y placement (15 mm, 20 mm)
+    await page.fill('#print-offset-x', '15');
+    await page.fill('#print-offset-y', '20');
+    await expect(page.locator('input[name="positionMode"][value="manual"]')).toBeChecked();
+    await expect(page.locator('.print-meta-grid')).toContainText('X 15,0 mm · Y 20,0 mm (manuell)');
+
+    // Stub window.print to capture #print-stage DOM geometry synchronously
+    await page.evaluate(() => {
+      window.__printCalls = 0;
+      window.__capturedStage = null;
+      window.print = () => {
+        window.__printCalls += 1;
+        const sheet = document.querySelector('#print-stage .print-sheet');
+        const canvas = sheet?.querySelector('canvas');
+        window.__capturedStage = {
+          sheetClass: sheet?.className || '',
+          sheetWidth: sheet?.style.width || '',
+          sheetHeight: sheet?.style.height || '',
+          canvasLeft: canvas?.style.left || '',
+          canvasTop: canvas?.style.top || '',
+          canvasWidth: canvas?.style.width || '',
+          canvasHeight: canvas?.style.height || ''
+        };
+      };
+    });
+
+    await page.click('#print-submit-btn');
+    await expect(dialog).toBeHidden();
+    await page.waitForFunction(() => window.__printCalls === 1);
+
+    const captured = await page.evaluate(() => window.__capturedStage);
+    expect(captured.sheetClass).toContain('print-page--a4-p');
+    expect(captured.sheetWidth).toMatch(/mm$/);
+    expect(parseFloat(captured.sheetWidth)).toBeCloseTo(210, 1);
+    expect(parseFloat(captured.canvasLeft)).toBeCloseTo(15, 1);
+    expect(parseFloat(captured.canvasTop)).toBeCloseTo(20, 1);
+    expect(parseFloat(captured.canvasWidth)).toBeCloseTo(148, 1);
+    expect(parseFloat(captured.canvasHeight)).toBeCloseTo(210, 1);
 
     expect(externalRequests).toEqual([]);
     expect(errors).toEqual([]);

@@ -209,6 +209,14 @@
     </div>
   </dialog>
 
+  <dialog id="print-dialog" class="print-dialog" closedby="any" aria-labelledby="print-dialog-title">
+    <div class="dialog-header">
+      <h1 id="print-dialog-title">Drucken &amp; Seitenlayout</h1>
+      <button type="button" class="slider-btn" id="print-dialog-close" command="close" commandfor="print-dialog" aria-label="Druckdialog schließen">×</button>
+    </div>
+    <div id="print-dialog-body" class="dialog-body"></div>
+  </dialog>
+
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

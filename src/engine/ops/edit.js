@@ -1,5 +1,12 @@
 import { PDFDocument, PDFName, PDFString, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 import { loadPdfSafe } from './organize.js';
+import { MAX_PAGES } from '../../security/limits.js';
+import {
+  PT_TO_MM,
+  computePdfLibDrawParams,
+  computePrintPlacement,
+  normalizePrintSettings
+} from '../../reader/print-layout.js';
 
 const MM_TO_PT = 72 / 25.4;
 
@@ -441,4 +448,69 @@ export async function writeMetadata(bytes, metadata = {}) {
   doc.setCreator(String(metadata.creator || 'Seelig PDF').slice(0, 200));
   doc.setProducer(String(metadata.producer || 'Seelig PDF').slice(0, 200));
   return await doc.save({ useObjectStreams: true });
+}
+
+export async function composePrintPdf(bytes, { pageIndices = null, settings = {} } = {}) {
+  const src = await loadPdfSafe(bytes);
+  const pageCount = src.getPageCount();
+  const norm = normalizePrintSettings(settings);
+
+  const rawIndices = Array.isArray(pageIndices) && pageIndices.length > 0
+    ? pageIndices
+    : src.getPageIndices();
+  const validIndices = rawIndices
+    .map((n) => Math.trunc(Number(n)))
+    .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < pageCount);
+
+  if (validIndices.length === 0) {
+    throw new Error('Keine gültigen Seiten für den Druck-Export ausgewählt.');
+  }
+  if (validIndices.length > MAX_PAGES) {
+    throw new Error(`Maximal ${MAX_PAGES} Ausgabeseiten erlaubt.`);
+  }
+
+  const out = await PDFDocument.create();
+  for (const idx of validIndices) {
+    const srcPage = src.getPage(idx);
+    const cropBox = srcPage.getCropBox() || srcPage.getMediaBox();
+    const emb = await out.embedPage(srcPage, {
+      left: cropBox.x,
+      bottom: cropBox.y,
+      right: cropBox.x + cropBox.width,
+      top: cropBox.y + cropBox.height
+    });
+
+    const intrinsicRot = (((srcPage.getRotation()?.angle || 0) % 360) + 360) % 360;
+    const totalRotCW = (intrinsicRot + norm.contentRotation) % 360;
+    const visWPt = totalRotCW === 90 || totalRotCW === 270 ? emb.height : emb.width;
+    const visHPt = totalRotCW === 90 || totalRotCW === 270 ? emb.width : emb.height;
+
+    const placement = computePrintPlacement({
+      widthMm: visWPt * PT_TO_MM,
+      heightMm: visHPt * PT_TO_MM
+    }, norm);
+    const draw = computePdfLibDrawParams(placement, emb.width, emb.height, totalRotCW);
+
+    const outPage = out.addPage([draw.sheetWidthPt, draw.sheetHeightPt]);
+    outPage.drawPage(emb, {
+      x: draw.xPt,
+      y: draw.yPt,
+      width: draw.widthPt,
+      height: draw.heightPt,
+      rotate: degrees(draw.rotateCcwDeg)
+    });
+
+    if (norm.showCutBorder) {
+      outPage.drawRectangle({
+        x: draw.boxLeftPt,
+        y: draw.boxBottomPt,
+        width: draw.boxWidthPt,
+        height: draw.boxHeightPt,
+        borderColor: rgb(0.65, 0.65, 0.65),
+        borderWidth: 0.5
+      });
+    }
+  }
+
+  return await out.save({ useObjectStreams: true });
 }
