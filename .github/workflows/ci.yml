@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
   pull_request:
 
 permissions:
@@ -10,11 +9,11 @@ permissions:
 
 jobs:
   verify:
-    name: Verify Web, Security & Windows Tauri (${{ matrix.os }})
+    name: Verify Web, Security & Desktop Tauri (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,9 +41,17 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libfuse2 patchelf
 
       - name: Rust unit tests & strict clippy
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build Linux desktop packages
+        if: runner.os == 'Linux'
+        run: npx tauri build --bundles appimage,deb
+
+      - name: Build unsigned macOS desktop package
+        if: runner.os == 'macOS'
+        run: npx tauri build --bundles dmg --no-sign

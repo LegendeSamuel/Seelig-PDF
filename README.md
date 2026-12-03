@@ -1,25 +1,33 @@
 # Seelig PDF (`pdf.seelig-designs.eu`)
 
-Eine offene, 100 % lokal arbeitende PDF-Suite im Design von **Seelig Designs** — bestehend aus einem vollständigen **PDF-Reader** und **33 PDF-Werkzeugen**, ohne Server-Uploads, ohne Cookies und ohne Tracking. Wahlweise direkt im Browser unter [`pdf.seelig-designs.eu`](https://pdf.seelig-designs.eu) oder als native Windows-Desktop-App über GitHub Releases.
+Eine offene, 100 % lokal arbeitende PDF-Suite im Design von **Seelig Designs** — bestehend aus einem vollständigen **PDF-Reader** und **33 PDF-Werkzeugen**, ohne Server-Uploads, ohne Cookies und ohne Tracking. Wahlweise direkt im Browser unter [`pdf.seelig-designs.eu`](https://pdf.seelig-designs.eu) oder als Desktop-App für Windows, Linux und macOS über GitHub Releases.
 
 ## Warum Seelig PDF (USP)
 
-1. **Zero-Upload & Zero-Telemetrie:** Jede Datei bleibt auf deinem Gerät — egal ob im Browser oder in der Windows-App. Nach dem Laden gehen keine Requests nach außen.
+1. **Zero-Upload & Zero-Telemetrie:** Jede Datei bleibt auf deinem Gerät — egal ob im Browser oder in der Desktop-App. Nach dem Laden gehen keine Requests nach außen.
 2. **Gehärteter Reader + 33 Werkzeuge an einem Ort:** Mehrere PDFs als Tabs lesen, durchsuchen, im Nacht-/Sepia-Modus oder Split-View vergleichen und mit einem Klick an jedes der 33 Werkzeuge übergeben (z. B. komprimieren, schwärzen, signieren, AES-256 verschlüsseln).
-3. **Consent-First Updates:** Die Desktop-App lädt nichts im Hintergrund herunter. Du prüfst aktiv auf Updates, liest die Patchnotes im Dialog und entscheidest selbst über die Installation (Ed25519-signiert).
+3. **Consent-First Updates:** Der Windows-Updater lädt nichts im Hintergrund herunter. Du prüfst aktiv auf Updates, liest die Patchnotes im Dialog und entscheidest selbst über die Installation (Ed25519-signiert); Linux und macOS werden manuell über Releases aktualisiert.
 4. **White-Label-fähig per 1 KI-Prompt:** Über [`brand/brand.config.json`](brand/brand.config.json) und [`REBRANDING.md`](REBRANDING.md) lässt sich die komplette App mit einem Prompt auf eine eigene Marke umstellen.
 5. **Nachprüfbare Sicherheit:** Automatisierte SAST-Checks, Trusted Types, `pdfjs-dist`-Härtung (`isEvalSupported: false`, `enableScripting: false`, `useSystemFonts: false`), Rust-Allowlist-IPC und Playwright Red-Team-Tests.
 
-## Web vs. Windows Desktop
+## Web vs. Desktop
 
-| Merkmal | Web (`pdf.seelig-designs.eu`) | Windows Desktop (Tauri v2) |
+| Merkmal | Web (`pdf.seelig-designs.eu`) | Desktop (Tauri v2) |
 |---|---|---|
-| **Installation** | Keine, direkt im Browser | NSIS-Installer (`Seelig PDF_*_setup.exe`) über GitHub Releases |
-| **Standard-PDF-Viewer in Windows** | Im Browser öffnen | Verknüpfung mit `.pdf`-Dateien (Doppelklick im Explorer) |
-| **Multi-Tab-Reader & Split-View** | Ja (Tabs + Suche + Thumbnails/Bookmarks) | Ja (Tabs + Explorer-Übergabe per Single-Instance) |
+| **Installation** | Keine, direkt im Browser | Windows: NSIS/MSI · Linux: AppImage/`.deb` · macOS: DMG über GitHub Releases |
+| **PDF-Dateien öffnen** | Im Browser öffnen | Windows-Dateizuordnung; auf Linux/macOS über Öffnen-Dialog oder Dateimanager |
+| **Multi-Tab-Reader & Split-View** | Ja (Tabs + Suche + Thumbnails/Bookmarks) | Ja (Tabs + lokale Dateidialoge) |
 | **33 PDF-Werkzeuge** | Alle 33 lokal im Browser-Worker | Alle 33 + direktes Überschreiben / „Speichern unter“ |
 | **Offline-Fähigkeit** | Nach Seitenaufruf lokal | Vollständig offline ab Start |
-| **Updates** | Sofort beim Neuladen | Optionaler Update-Check mit Patchnotes & Nutzerfreigabe |
+| **Updates** | Sofort beim Neuladen | Windows optional signiert mit Zustimmung; Linux/macOS manuell über GitHub Releases |
+
+### macOS: unsignierte App
+
+Die macOS-DMG wird derzeit **ohne Apple Developer-Zertifikat und ohne Notarisierung** für Apple Silicon (arm64) und Intel (x64) veröffentlicht. Das Apple Developer Program ist für unser Projekt aktuell schlicht zu teuer und liegt außerhalb des verfügbaren Budgets; deshalb verzichten wir vorerst bewusst auf diese kostenpflichtige Signierung. macOS kann beim ersten Öffnen eine Gatekeeper-Warnung anzeigen oder die App blockieren. In diesem Fall muss die App vom Nutzer über die macOS-Sicherheitseinstellungen manuell freigegeben werden. Updates werden manuell von den GitHub Releases geladen.
+
+### Linux-Pakete
+
+Linux-Releases stellen x86_64-AppImage- und Debian-(`.deb`)-Pakete bereit. Das AppImage kann je nach Distribution eine installierte FUSE-Kompatibilitätsschicht benötigen. Beide Pakete sind über GitHub Releases erhältlich; Updates werden manuell installiert.
 
 ## Reader-Funktionen
 
@@ -65,11 +73,13 @@ npm run audit:security # Dependency-Audit, Lizenz-, Tauri-Capability- & SAST-Sca
 npm run test:e2e       # Playwright Red-Team-, Tool- & Reader-Tests gegen dist/
 npm run verify:all     # Komplette Web- & Sicherheitskette
 
-# Desktop-App (benoetigt Rust & MSVC Build Tools unter Windows)
+# Desktop-App (benoetigt Rust; Linux benoetigt zusaetzlich WebKitGTK- und AppIndicator-Entwicklungspakete)
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 npx tauri dev          # Desktop-App im Dev-Modus
-npx tauri build        # Baut NSIS/MSI-Installer fuer Windows
+npx tauri build --bundles nsis,msi       # Windows
+npx tauri build --bundles appimage,deb   # Linux
+npx tauri build --bundles dmg            # macOS (unsigniert, ohne Notarisierung)
 ```
 
 ### GitHub-Repository & Updater-Key einrichten (Checkliste)

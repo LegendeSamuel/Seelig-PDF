@@ -55,6 +55,18 @@ function packIcoFromPngBuffers(entries) {
   return Buffer.concat([header, ...dirBuffers, ...dataBuffers]);
 }
 
+function packIcnsFromPngBuffer(pngBuffer) {
+  const pngChunk = Buffer.alloc(8 + pngBuffer.length);
+  pngChunk.write('ic09', 0, 4, 'ascii');
+  pngChunk.writeUInt32BE(pngChunk.length, 4);
+  pngBuffer.copy(pngChunk, 8);
+
+  const header = Buffer.alloc(8);
+  header.write('icns', 0, 4, 'ascii');
+  header.writeUInt32BE(header.length + pngChunk.length, 4);
+  return Buffer.concat([header, pngChunk]);
+}
+
 async function renderSvgSizes(page, svgString, sizes) {
   const b64 = Buffer.from(svgString, 'utf8').toString('base64');
   const results = [];
@@ -104,6 +116,7 @@ async function main() {
     fs.writeFileSync(path.join(TAURI_ICONS_DIR, '128x128.png'), bySize[128]);
     fs.writeFileSync(path.join(TAURI_ICONS_DIR, '128x128@2x.png'), bySize[256]);
     fs.writeFileSync(path.join(TAURI_ICONS_DIR, 'icon.png'), bySize[512]);
+    fs.writeFileSync(path.join(TAURI_ICONS_DIR, 'icon.icns'), packIcnsFromPngBuffer(bySize[512]));
 
     const appIco = packIcoFromPngBuffers(
       [16, 32, 48, 64, 128, 256].map((s) => ({ size: s, pngBuffer: bySize[s] }))

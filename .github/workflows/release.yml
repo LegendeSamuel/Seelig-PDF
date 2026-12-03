@@ -1,20 +1,27 @@
-name: Release Desktop (Windows)
+name: Release Desktop
 
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build (for example v1.2.1)
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   release-windows:
-    name: Build & Draft Windows Release
+    name: Build Windows installers
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -49,7 +56,7 @@ jobs:
             Set-Content src-tauri/tauri.release.conf.json $conf -Encoding UTF8
           }
 
-      - name: Build Windows Installer (NSIS + MSI)
+      - name: Build Windows installers (NSIS + MSI)
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -61,62 +68,182 @@ jobs:
             npx tauri build
           }
 
-      - name: Collect installers, latest.json & SHA256SUMS.txt
+      - name: Collect Windows installers
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           $files = Get-ChildItem -Path src-tauri/target/release/bundle -Recurse -Include *.exe, *.msi, *.sig -ErrorAction SilentlyContinue
           foreach ($f in $files) {
-            # Normalize whitespace to dots so uploaded GitHub Release filenames match latest.json URLs verbatim
             $safeName = $f.Name -replace '\s+', '.'
             Copy-Item $f.FullName -Destination (Join-Path 'release-assets' $safeName) -Force
           }
-          $hashes = Get-ChildItem release-assets -File | Sort-Object Name | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$h  $($_.Name)"
-          }
-          Set-Content release-assets/SHA256SUMS.txt ($hashes -join "`n") -Encoding utf8NoBOM
-
-          $tag = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { '1.0.1' }
-          $notes = "Siehe GitHub-Release-Notizen fuer v$tag."
-          if (Test-Path CHANGELOG.md) {
-            $changelog = Get-Content CHANGELOG.md -Raw -Encoding UTF8
-            $escapedTag = [regex]::Escape($tag)
-            if ($changelog -match "(?ms)^##\s+v$escapedTag\s*\r?\n(.*?)(?=^##\s+|\z)") {
-              $extracted = $matches[1].Trim()
-              if (-not [string]::IsNullOrWhiteSpace($extracted)) {
-                $notes = $extracted
-              }
-            }
-          }
-          Set-Content release-assets/release-notes.txt $notes -Encoding utf8NoBOM
-
-          $exe = Get-ChildItem release-assets -Filter '*setup.exe' | Select-Object -First 1
-          $sig = if ($exe) { Get-Item "release-assets/$($exe.Name).sig" -ErrorAction SilentlyContinue } else { $null }
-          if ($exe -and $sig) {
-            $latest = @{
-              version = $tag
-              notes = $notes
-              pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-              platforms = @{
-                "windows-x86_64" = @{
-                  signature = (Get-Content $sig.FullName -Raw).Trim()
-                  url = "https://github.com/LegendeSamuel/Seelig-PDF/releases/download/v$tag/$($exe.Name)"
-                }
-              }
-            } | ConvertTo-Json -Depth 5
-            Set-Content release-assets/latest.json $latest -Encoding utf8NoBOM
+          if (-not (Get-ChildItem release-assets -Filter '*.exe' -File)) {
+            throw 'No Windows installer was produced.'
           }
 
-      - name: Create Draft GitHub Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: release-assets/*
+          if-no-files-found: error
+
+  release-linux:
+    name: Build Linux packages
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libfuse2 patchelf
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build AppImage and Debian packages
+        run: npx tauri build --bundles appimage,deb
+
+      - name: Collect Linux packages
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          find src-tauri/target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' \) -print0 |
+            while IFS= read -r -d '' file; do
+              name="$(basename "$file" | tr ' ' '.')"
+              cp "$file" "release-assets/$name"
+            done
+          test -n "$(find release-assets -maxdepth 1 -type f -print -quit)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux
+          path: release-assets/*
+          if-no-files-found: error
+
+  release-macos:
+    name: Build macOS DMG (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            arch: arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build macOS DMG without Apple Developer signing
+        run: npx tauri build --target ${{ matrix.target }} --bundles dmg --no-sign
+
+      - name: Collect macOS DMG
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          find src-tauri/target -type f -name '*.dmg' -print0 |
+            while IFS= read -r -d '' file; do
+              name="${{ matrix.arch }}-$(basename "$file" | tr ' ' '.')"
+              cp "$file" "release-assets/$name"
+            done
+          test -n "$(find release-assets -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-${{ matrix.arch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Create combined draft release
+    runs-on: ubuntu-latest
+    needs: [release-windows, release-linux, release-macos]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create updater manifest when Windows signing is configured
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          if [[ "$RELEASE_TAG" != v* ]]; then
+            echo "Release tag must begin with v (for example v1.2.1)." >&2
+            exit 1
+          fi
+          version="${RELEASE_TAG#v}"
+          exe="$(find release-assets -maxdepth 1 -type f -name '*setup.exe' -print -quit)"
+          if [ -n "$exe" ] && [ -f "$exe.sig" ]; then
+            VERSION="$version" EXE_NAME="$(basename "$exe")" python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+
+          assets = Path("release-assets")
+          exe_name = os.environ["EXE_NAME"]
+          signature = (assets / f"{exe_name}.sig").read_text(encoding="utf-8").strip()
+          manifest = {
+              "version": os.environ["VERSION"],
+              "notes": f"Siehe GitHub-Release-Notizen fuer v{os.environ['VERSION']}.",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+              "platforms": {
+                  "windows-x86_64": {
+                      "signature": signature,
+                      "url": f"https://github.com/LegendeSamuel/Seelig-PDF/releases/download/v{os.environ['VERSION']}/{exe_name}",
+                  }
+              },
+          }
+          (assets / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+          fi
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Create or update draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
-          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v1.0.1" }
-          $assets = Get-ChildItem release-assets -File | Where-Object { $_.Name -ne 'release-notes.txt' } | ForEach-Object { $_.FullName }
-          if (Test-Path release-assets/release-notes.txt) {
-            gh release create $tag @assets --draft --notes-file release-assets/release-notes.txt --title "Seelig PDF $tag"
-          } else {
-            gh release create $tag @assets --draft --generate-notes --title "Seelig PDF $tag"
-          }
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* --draft --generate-notes --title "Seelig PDF $RELEASE_TAG"
+          fi
