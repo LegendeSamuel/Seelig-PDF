@@ -138,3 +138,23 @@ export async function installAppUpdate(rawUpdate, onProgress = () => {}) {
     }
   });
 }
+
+export async function syncOpenTabCount(count) {
+  if (!isDesktopApp()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('set_open_tab_count', { count: Math.max(0, Math.trunc(Number(count) || 0)) }).catch(() => {});
+}
+
+export async function confirmCloseDesktopWindow() {
+  if (!isDesktopApp()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('confirm_close_window');
+}
+
+export async function subscribeCloseRequested(onCloseRequested) {
+  if (!isDesktopApp()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return await listen('seelig://close-requested', () => {
+    onCloseRequested();
+  });
+}

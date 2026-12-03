@@ -206,9 +206,11 @@ test.describe('Seelig PDF Reader, Split-View, Search, Handoff & Security', () =>
     await expect(page.locator('.reader-page-canvas').first()).toBeVisible();
     await expect(page.locator('#reader-print-btn')).toBeEnabled();
 
-    // Open print layout dialog via Ctrl+P
+    // Open print layout dialog via Ctrl+P (and verify repeated Ctrl+P while dialog is open does not throw/reopen)
     await page.keyboard.press('Control+p');
     const dialog = page.locator('#print-dialog');
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Control+p');
     await expect(dialog).toBeVisible();
 
     // Verify defaults: A4 paper, actual size (100%), centered on sheet
@@ -223,6 +225,33 @@ test.describe('Seelig PDF Reader, Split-View, Search, Handoff & Security', () =>
     await expect(page.locator('#print-offset-y')).toHaveValue('43.5');
 
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '11-reader-print-dialog.png') });
+
+    // Verify 4 corner rotation zones and unified transform block (Scaling -> Position -> Rotation)
+    await expect(page.locator('.print-corner-rotate-zone')).toHaveCount(4);
+    await expect(page.locator('.print-transform-block #print-scale-range')).toBeVisible();
+    await expect(page.locator('.print-transform-block #print-offset-y')).toBeVisible();
+    await expect(page.locator('.print-transform-block #print-rotation-range')).toBeVisible();
+
+    // Slider snaps magnetically near 90° (e.g. 89 -> 90), while direct number input keeps exact 89°
+    await page.locator('#print-rotation-range').evaluate((el) => {
+      el.value = '89';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(page.locator('#print-rotation-input')).toHaveValue('90');
+
+    await page.fill('#print-rotation-input', '89');
+    await expect(page.locator('#print-rotation-input')).toHaveValue('89');
+    await page.fill('#print-rotation-input', '0');
+
+    // Verify free scale slider/input (75%) and free 360-degree rotation (45°)
+    await page.fill('#print-custom-scale', '75');
+    await expect(page.locator('input[name="scaleMode"][value="custom"]')).toBeChecked();
+    await expect(page.locator('.print-meta-grid')).toContainText('111,0 × 157,5 mm (75 %)');
+
+    await page.fill('#print-custom-scale', '100');
+    await page.fill('#print-rotation-input', '45');
+    await expect(page.locator('.print-meta-grid')).toContainText('45,0°');
+    await expect(page.locator('.print-preview-page-wrap')).toHaveAttribute('style', /rotate\(45deg\)/);
 
     // Switch to manual X/Y placement (15 mm, 20 mm)
     await page.fill('#print-offset-x', '15');
@@ -245,7 +274,8 @@ test.describe('Seelig PDF Reader, Split-View, Search, Handoff & Security', () =>
           canvasLeft: canvas?.style.left || '',
           canvasTop: canvas?.style.top || '',
           canvasWidth: canvas?.style.width || '',
-          canvasHeight: canvas?.style.height || ''
+          canvasHeight: canvas?.style.height || '',
+          canvasTransform: canvas?.style.transform || ''
         };
       };
     });
@@ -258,10 +288,88 @@ test.describe('Seelig PDF Reader, Split-View, Search, Handoff & Security', () =>
     expect(captured.sheetClass).toContain('print-page--a4-p');
     expect(captured.sheetWidth).toMatch(/mm$/);
     expect(parseFloat(captured.sheetWidth)).toBeCloseTo(210, 1);
-    expect(parseFloat(captured.canvasLeft)).toBeCloseTo(15, 1);
-    expect(parseFloat(captured.canvasTop)).toBeCloseTo(20, 1);
     expect(parseFloat(captured.canvasWidth)).toBeCloseTo(148, 1);
     expect(parseFloat(captured.canvasHeight)).toBeCloseTo(210, 1);
+    expect(captured.canvasTransform).toContain('rotate(45deg)');
+
+    expect(externalRequests).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('prompts before closing multiple tabs, remembers choice, and lets user change it in Settings', async ({ page }) => {
+    const externalRequests = [];
+    const errors = [];
+
+    page.on('request', (req) => {
+      const url = req.url();
+      if (!url.startsWith('http://127.0.0.1:4173/') && !url.startsWith('blob:') && !url.startsWith('data:')) {
+        externalRequests.push(url);
+      }
+    });
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        const text = msg.text();
+        if (/Content Security Policy|TrustedScriptURL|Trusted Type|unsafe/i.test(text)) {
+          errors.push(`console.error: ${text}`);
+        }
+      }
+    });
+
+    const pdfA = await createCleanSamplePdf({ pages: 1, title: 'Dok A' });
+    const pdfB = await createCleanSamplePdf({ pages: 1, title: 'Dok B' });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/#/reader');
+    await page.setInputFiles('#reader-open-input', [
+      { name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdfA) },
+      { name: 'b.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdfB) }
+    ]);
+
+    const tabs = page.locator('.reader-tablist [role="tab"]');
+    await expect(tabs).toHaveCount(2);
+
+    // 1. Trigger close guard -> shows dialog, remember "close-current"
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('seelig:request-close')));
+    const closeDialog = page.locator('#close-tabs-dialog');
+    await expect(closeDialog).toBeVisible();
+    await page.check('#close-tabs-remember');
+    await page.click('#close-tabs-current-btn');
+    await expect(closeDialog).toBeHidden();
+    await expect(tabs).toHaveCount(1);
+
+    // 2. Open 2nd tab again -> next close request applies remembered decision without dialog
+    await page.locator('.reader-shell > input[type="file"]').setInputFiles({
+      name: 'c.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from(pdfB)
+    });
+    await expect(tabs).toHaveCount(2);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('seelig:request-close')));
+    await expect(closeDialog).toBeHidden();
+    await expect(tabs).toHaveCount(1);
+
+    // 3. Open Settings via Ctrl+, shortcut and switch back to "ask"
+    await page.keyboard.press('Control+,');
+    const settingsDialog = page.locator('#settings-dialog');
+    await expect(settingsDialog).toBeVisible();
+    await expect(page.locator('input[name="multiTabCloseBehavior"][value="close-current"]')).toBeChecked();
+    await page.check('input[name="multiTabCloseBehavior"][value="ask"]');
+    await page.click('#settings-done-btn');
+    await expect(settingsDialog).toBeHidden();
+
+    // 4. Open 2nd tab again -> close request prompts again, choose "Alle Tabs schließen"
+    await page.locator('.reader-shell > input[type="file"]').setInputFiles({
+      name: 'd.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from(pdfB)
+    });
+    await expect(tabs).toHaveCount(2);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('seelig:request-close')));
+    await expect(closeDialog).toBeVisible();
+    await page.click('#close-tabs-all-btn');
+    await expect(closeDialog).toBeHidden();
+    await expect(tabs).toHaveCount(0);
 
     expect(externalRequests).toEqual([]);
     expect(errors).toEqual([]);

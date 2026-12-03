@@ -7,6 +7,7 @@ import { BRAND, applyBrandChrome } from './brand.js';
 import { clear, el, svgIcon } from './ui/dom.js';
 import { wireDialogHelpers } from './ui/dialogs.js';
 import { wireUpdaterDialog } from './ui/updater-dialog.js';
+import { createCloseTabsDialog, createSettingsDialog } from './ui/settings-dialog.js';
 import { wireAppMenubar } from './ui/menubar.js';
 import { announcePolite } from './ui/announcer.js';
 import { CATEGORIES, TOOLS, getToolById } from './tools/registry.js';
@@ -15,10 +16,13 @@ import { renderPdfPageToCanvas } from './engine/pdf-render.js';
 import { createReaderTabStore } from './reader/tab-store.js';
 import { createReaderView } from './reader/reader-view.js';
 import {
+  confirmCloseDesktopWindow,
   consumeLaunchFiles,
   isDesktopApp,
   openExternalUrl,
-  subscribeExternalFileOpen
+  subscribeCloseRequested,
+  subscribeExternalFileOpen,
+  syncOpenTabCount
 } from './platform/bridge.js';
 
 const appRoot = document.getElementById('app-root');
@@ -394,6 +398,41 @@ async function init() {
   populateSecurityDialog();
   const updater = wireUpdaterDialog();
 
+  const settingsDialog = createSettingsDialog({
+    onPrefsChange: () => activeReaderView?.syncPrefsFromStorage?.(),
+    onAnnouncePolite: announcePolite
+  });
+
+  const closeTabsDialog = createCloseTabsDialog({
+    tabStore: readerTabStore,
+    onCloseActiveTab: () => {
+      if (activeReaderView) {
+        activeReaderView.closeActiveTab();
+      } else {
+        const active = readerTabStore.getActiveTab();
+        if (active) readerTabStore.closeTab(active.id);
+      }
+    },
+    onCloseAll: async () => {
+      if (isDesktopApp()) {
+        confirmCloseDesktopWindow().catch(() => {});
+      } else {
+        if (activeReaderView) {
+          await activeReaderView.closeAllTabs();
+        } else {
+          const ids = readerTabStore.state.tabs.map((t) => t.id);
+          for (const id of ids) readerTabStore.closeTab(id);
+        }
+        window.dispatchEvent(new CustomEvent('seelig:closed-all'));
+      }
+    },
+    onPrefsChange: () => activeReaderView?.syncPrefsFromStorage?.()
+  });
+
+  readerTabStore.subscribe((state) => {
+    syncOpenTabCount(state.tabs.length);
+  });
+
   if (footerSecurityBtn && aboutDialog) {
     footerSecurityBtn.addEventListener('click', () => {
       if (aboutDialog.open) aboutDialog.close();
@@ -404,6 +443,10 @@ async function init() {
     onAction: (action) => {
       if (action === 'go-hub') {
         window.location.hash = '#/';
+        return;
+      }
+      if (action === 'open-settings') {
+        settingsDialog.open();
         return;
       }
       if (action === 'open-security') {
@@ -485,9 +528,118 @@ async function init() {
   }
 
   window.addEventListener('hashchange', route);
+  window.addEventListener('seelig:request-close', () => closeTabsDialog.handleCloseRequest());
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.altKey) return;
+      if (document.querySelector('dialog[open]')) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      const code = e.code || '';
+      const key = (e.key || '').toLowerCase();
+
+      if (mod && (code === 'Comma' || key === ',')) {
+        e.preventDefault();
+        e.stopPropagation();
+        settingsDialog.open();
+        return;
+      }
+
+      if (mod && (code === 'KeyO' || key === 'o')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activeReaderView) {
+          activeReaderView.openFilePicker();
+        } else {
+          window.location.hash = '#/reader';
+          requestAnimationFrame(() => activeReaderView?.openFilePicker());
+        }
+        return;
+      }
+
+      if (!mod && (code === 'F11' || e.key === 'F11')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activeReaderView) {
+          activeReaderView.toggleFullscreen();
+        } else {
+          window.location.hash = '#/reader';
+          requestAnimationFrame(() => activeReaderView?.toggleFullscreen());
+        }
+        return;
+      }
+
+      if (!activeReaderView) return;
+      const hasTab = readerTabStore.state.tabs.length > 0;
+
+      if (mod && hasTab) {
+        if (code === 'KeyP' || key === 'p') {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.handlePrint();
+          return;
+        }
+        if (code === 'KeyF' || key === 'f') {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.toggleSearchBar(true);
+          return;
+        }
+        if (code === 'KeyS' || key === 's') {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.handleSave(e.shiftKey);
+          return;
+        }
+        if (code === 'KeyW' || key === 'w') {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.closeActiveTab();
+          return;
+        }
+        if (code === 'Equal' || code === 'NumpadAdd' || key === '+' || key === '=') {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.adjustZoom(0.15);
+          return;
+        }
+        if (code === 'Minus' || code === 'NumpadSubtract' || key === '-') {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.adjustZoom(-0.15);
+          return;
+        }
+        if (code === 'Digit0' || code === 'Numpad0' || key === '0') {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.setFitMode('fit-width');
+          return;
+        }
+      }
+
+      if (mod) return;
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable) return;
+
+      if (hasTab && (code === 'KeyR' || key === 'r')) {
+        e.preventDefault();
+        e.stopPropagation();
+        activeReaderView.rotateView();
+      } else if ((code === 'Escape' || e.key === 'Escape') && activeReaderView.isFullscreen()) {
+        e.preventDefault();
+        e.stopPropagation();
+        activeReaderView.exitFullscreen();
+      }
+    },
+    { capture: true }
+  );
 
   // Desktop launch arguments & Single-Instance explorer double-click handling
   if (isDesktopApp()) {
+    syncOpenTabCount(readerTabStore.state.tabs.length);
+    await subscribeCloseRequested(() => closeTabsDialog.handleCloseRequest()).catch(() => {});
     const launchFiles = await consumeLaunchFiles().catch(() => []);
     if (launchFiles.length > 0) {
       pendingReaderFiles.push(...launchFiles);

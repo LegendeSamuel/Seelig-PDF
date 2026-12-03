@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -13,6 +14,8 @@ const MAX_PDF_BYTES: usize = 100 * 1024 * 1024; // 100 MB
 struct AppPathState {
     allowed_paths: Mutex<HashSet<PathBuf>>,
     pending_launch_files: Mutex<Vec<String>>,
+    open_tab_count: AtomicUsize,
+    allow_close: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -323,6 +326,26 @@ fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
     false
 }
 
+fn should_intercept_close(open_tabs: usize, allow_close: bool) -> bool {
+    open_tabs > 1 && !allow_close
+}
+
+#[tauri::command]
+fn set_open_tab_count(count: usize, state: State<'_, AppPathState>) {
+    state.open_tab_count.store(count, Ordering::Relaxed);
+    state.allow_close.store(false, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn confirm_close_window(app: tauri::AppHandle, state: State<'_, AppPathState>) {
+    state.allow_close.store(true, Ordering::Relaxed);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.close();
+    } else {
+        app.exit(0);
+    }
+}
+
 fn has_updater_pubkey(plugins: &std::collections::HashMap<String, serde_json::Value>) -> bool {
     plugins
         .get("updater")
@@ -353,6 +376,20 @@ pub fn run() {
             if has_updater_pubkey(&app.config().plugins.0) {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             }
+            #[cfg(target_os = "windows")]
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.with_webview(|wv| unsafe {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+                    use windows_core::Interface;
+                    if let Ok(core) = wv.controller().CoreWebView2() {
+                        if let Ok(settings) = core.Settings() {
+                            if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+                                let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                            }
+                        }
+                    }
+                });
+            }
             let args: Vec<String> = std::env::args().skip(1).collect();
             let state = app.state::<AppPathState>();
             let opened = register_existing_pdf_paths(&args, &state);
@@ -375,9 +412,21 @@ pub fn run() {
             read_allowed_pdf,
             pick_open_pdfs,
             save_pdf_as,
-            save_pdf_overwrite
+            save_pdf_overwrite,
+            set_open_tab_count,
+            confirm_close_window
         ])
-        .on_window_event(|_, _| {})
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppPathState>();
+                let tabs = state.open_tab_count.load(Ordering::Relaxed);
+                let allowed = state.allow_close.load(Ordering::Relaxed);
+                if should_intercept_close(tabs, allowed) {
+                    api.prevent_close();
+                    let _ = window.emit("seelig://close-requested", ());
+                }
+            }
+        })
         .build(tauri::generate_context!())
         .expect("Fehler beim Initialisieren von Seelig PDF")
         .run(|_, _| {});
@@ -443,5 +492,14 @@ mod tests {
 
         plugins.insert("updater".to_string(), serde_json::json!({ "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6..." }));
         assert!(has_updater_pubkey(&plugins));
+    }
+
+    #[test]
+    fn intercepts_close_only_with_multiple_tabs_until_confirmed() {
+        assert!(!should_intercept_close(0, false));
+        assert!(!should_intercept_close(1, false));
+        assert!(should_intercept_close(2, false));
+        assert!(should_intercept_close(5, false));
+        assert!(!should_intercept_close(2, true));
     }
 }

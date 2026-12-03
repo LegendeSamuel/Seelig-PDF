@@ -60,7 +60,8 @@ export function normalizePrintSettings(raw = {}) {
   const paperFormat = Object.hasOwn(PAPER_FORMATS, src.paperFormat) ? src.paperFormat : DEFAULT_PRINT_SETTINGS.paperFormat;
   const orientation = ['auto', 'portrait', 'landscape'].includes(src.orientation) ? src.orientation : DEFAULT_PRINT_SETTINGS.orientation;
   const rawRot = Number(src.contentRotation);
-  const contentRotation = [0, 90, 180, 270].includes(rawRot) ? rawRot : 0;
+  const normRot = Number.isFinite(rawRot) ? Math.round((((rawRot % 360) + 360) % 360) * 10) / 10 : 0;
+  const contentRotation = normRot >= 360 ? 0 : normRot;
   const scaleMode = ['actual', 'fit', 'shrink', 'custom'].includes(src.scaleMode) ? src.scaleMode : DEFAULT_PRINT_SETTINGS.scaleMode;
   const positionMode = ['center', 'manual'].includes(src.positionMode) ? src.positionMode : DEFAULT_PRINT_SETTINGS.positionMode;
   const rawDpi = Number(src.dpi);
@@ -128,6 +129,16 @@ export function savePrintPrefs(settings) {
   return toPersist;
 }
 
+export function clearPrintPrefs() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(PRINT_PREFS_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function matchPresetBySize(widthMm, heightMm, toleranceMm) {
   const shortSide = Math.min(widthMm, heightMm);
   const longSide = Math.max(widthMm, heightMm);
@@ -168,13 +179,20 @@ export function computePrintPlacement(page, rawSettings = {}) {
   const docWidthMm = Math.max(1, Number(page?.widthMm) || 210);
   const docHeightMm = Math.max(1, Number(page?.heightMm) || 297);
 
+  const angleDeg = norm.contentRotation;
+  const rad = (angleDeg * Math.PI) / 180;
+  const cosA = Math.abs(Math.cos(rad));
+  const sinA = Math.abs(Math.sin(rad));
+  const unitBboxW = docWidthMm * cosA + docHeightMm * sinA;
+  const unitBboxH = docWidthMm * sinA + docHeightMm * cosA;
+
   let baseW;
   let baseH;
   let pageBase;
 
   if (norm.paperFormat === 'document') {
-    baseW = docWidthMm;
-    baseH = docHeightMm;
+    baseW = unitBboxW;
+    baseH = unitBboxH;
     pageBase = matchPresetBySize(baseW, baseH, 1)?.pageBase || 'auto';
   } else if (norm.paperFormat === 'custom') {
     baseW = norm.customPaperWidthMm;
@@ -198,7 +216,7 @@ export function computePrintPlacement(page, rawSettings = {}) {
   } else if (norm.paperFormat === 'document') {
     sheetWidthMm = baseW;
     sheetHeightMm = baseH;
-  } else if (docWidthMm > docHeightMm) {
+  } else if (unitBboxW > unitBboxH) {
     sheetWidthMm = Math.max(baseW, baseH);
     sheetHeightMm = Math.min(baseW, baseH);
   } else {
@@ -212,7 +230,7 @@ export function computePrintPlacement(page, rawSettings = {}) {
   const effectiveMarginMm = norm.scaleMode === 'fit' || norm.scaleMode === 'shrink' ? norm.marginMm : 0;
   const availW = Math.max(10, sheetWidthMm - 2 * effectiveMarginMm);
   const availH = Math.max(10, sheetHeightMm - 2 * effectiveMarginMm);
-  const fitScale = Math.min(availW / docWidthMm, availH / docHeightMm);
+  const fitScale = Math.min(availW / unitBboxW, availH / unitBboxH);
 
   let scaleFactor = 1;
   if (norm.scaleMode === 'fit') {
@@ -224,13 +242,17 @@ export function computePrintPlacement(page, rawSettings = {}) {
   }
 
   const scalePercent = Math.round(scaleFactor * 1000) / 10;
-  const drawWidthMm = docWidthMm * scaleFactor;
-  const drawHeightMm = docHeightMm * scaleFactor;
+  const unrotatedDrawWidthMm = docWidthMm * scaleFactor;
+  const unrotatedDrawHeightMm = docHeightMm * scaleFactor;
+  const drawWidthMm = unitBboxW * scaleFactor;
+  const drawHeightMm = unitBboxH * scaleFactor;
   const centeredXMm = (sheetWidthMm - drawWidthMm) / 2;
   const centeredYMm = (sheetHeightMm - drawHeightMm) / 2;
 
   const xMm = norm.positionMode === 'manual' ? norm.offsetXMm : centeredXMm;
   const yMm = norm.positionMode === 'manual' ? norm.offsetYMm : centeredYMm;
+  const centerXMm = xMm + drawWidthMm / 2;
+  const centerYMm = yMm + drawHeightMm / 2;
 
   const isClipped =
     xMm < -0.25 ||
@@ -243,14 +265,19 @@ export function computePrintPlacement(page, rawSettings = {}) {
     sheetHeightMm,
     isLandscape,
     pageClassName,
+    angleDeg,
     scaleFactor,
     scalePercent,
+    unrotatedDrawWidthMm,
+    unrotatedDrawHeightMm,
     drawWidthMm,
     drawHeightMm,
     centeredXMm,
     centeredYMm,
     xMm,
     yMm,
+    centerXMm,
+    centerYMm,
     marginMm: effectiveMarginMm,
     isClipped
   };
@@ -286,24 +313,16 @@ export function computePdfLibDrawParams(placement, embWidthPt, embHeightPt, tota
   const boxHeightPt = placement.drawHeightMm * MM_TO_PT;
   const boxBottomPt = sheetHeightPt - placement.yMm * MM_TO_PT - boxHeightPt;
 
-  const rot = ((Math.trunc(Number(totalRotCW) || 0) % 360) + 360) % 360;
-  let xPt = boxLeftPt;
-  let yPt = boxBottomPt;
-  let rotateCcwDeg = 0;
+  const rotCW = (((Number(totalRotCW) || 0) % 360) + 360) % 360;
+  const rotateCcwDeg = rotCW === 0 ? 0 : rotCW === 180 ? 180 : rotCW === 270 ? 90 : -rotCW;
+  const rad = (rotateCcwDeg * Math.PI) / 180;
+  const cosT = Math.cos(rad);
+  const sinT = Math.sin(rad);
 
-  if (rot === 90) {
-    xPt = boxLeftPt;
-    yPt = boxBottomPt + widthPt;
-    rotateCcwDeg = -90;
-  } else if (rot === 180) {
-    xPt = boxLeftPt + widthPt;
-    yPt = boxBottomPt + heightPt;
-    rotateCcwDeg = 180;
-  } else if (rot === 270) {
-    xPt = boxLeftPt + heightPt;
-    yPt = boxBottomPt;
-    rotateCcwDeg = 90;
-  }
+  const centerXPt = placement.centerXMm * MM_TO_PT;
+  const centerYPt = sheetHeightPt - placement.centerYMm * MM_TO_PT;
+  const xPt = centerXPt - ((widthPt / 2) * cosT - (heightPt / 2) * sinT);
+  const yPt = centerYPt - ((widthPt / 2) * sinT + (heightPt / 2) * cosT);
 
   return {
     sheetWidthPt,

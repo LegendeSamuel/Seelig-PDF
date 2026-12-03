@@ -1,41 +1,42 @@
 const POS_STORAGE_KEY = 'seelig-pdf-reading-positions';
 const PREFS_STORAGE_KEY = 'seelig-pdf-reader-prefs';
 
+export function normalizeMultiTabCloseBehavior(val) {
+  return val === 'close-all' || val === 'close-current' ? val : 'ask';
+}
+
+function defaultReaderPrefs() {
+  return {
+    sidebarOpen: true,
+    sidebarTab: 'thumbs',
+    readingMode: 'original',
+    viewMode: 'single',
+    rememberPosition: true,
+    multiTabCloseBehavior: 'ask'
+  };
+}
+
 export function loadReaderPrefs() {
+  const defaults = defaultReaderPrefs();
   try {
+    if (typeof localStorage === 'undefined') return defaults;
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!raw) {
-      return {
-        sidebarOpen: true,
-        sidebarTab: 'thumbs',
-        readingMode: 'original',
-        viewMode: 'single',
-        rememberPosition: true
-      };
-    }
-    return {
-      sidebarOpen: true,
-      sidebarTab: 'thumbs',
-      readingMode: 'original',
-      viewMode: 'single',
-      rememberPosition: true,
-      ...JSON.parse(raw)
-    };
+    if (!raw) return defaults;
+    const merged = { ...defaults, ...JSON.parse(raw) };
+    merged.multiTabCloseBehavior = normalizeMultiTabCloseBehavior(merged.multiTabCloseBehavior);
+    return merged;
   } catch {
-    return {
-      sidebarOpen: true,
-      sidebarTab: 'thumbs',
-      readingMode: 'original',
-      viewMode: 'single',
-      rememberPosition: true
-    };
+    return defaults;
   }
 }
 
 export function saveReaderPrefs(patch) {
   try {
     const next = { ...loadReaderPrefs(), ...patch };
-    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+    next.multiTabCloseBehavior = normalizeMultiTabCloseBehavior(next.multiTabCloseBehavior);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+    }
     return next;
   } catch {
     return loadReaderPrefs();

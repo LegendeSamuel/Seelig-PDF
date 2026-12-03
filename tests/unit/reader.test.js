@@ -4,7 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { buildSpreadLayout } from '../../src/reader/pdf-viewport.js';
 import { searchPdfDocument } from '../../src/reader/search.js';
-import { computeDocHash, createReaderTabStore } from '../../src/reader/tab-store.js';
+import {
+  computeDocHash,
+  createReaderTabStore,
+  loadReaderPrefs,
+  normalizeMultiTabCloseBehavior
+} from '../../src/reader/tab-store.js';
 import { composePrintPdf } from '../../src/engine/ops/edit.js';
 import {
   computeAlignedOffset,
@@ -266,5 +271,54 @@ describe('Reader print layout geometry & composition', () => {
     const outManualDoc = await PDFDocument.load(outManual);
     expect(outManualDoc.getPageCount()).toBe(1);
     expect(outManualDoc.getPage(0).getSize().width).toBeCloseTo(595.28, 0);
+  });
+
+  it('supports free 360-degree rotation, rotated bounding boxes, and multi-tab close preferences', async () => {
+    const rot45 = computePrintPlacement({ widthMm: 148, heightMm: 210 }, {
+      paperFormat: 'A4',
+      contentRotation: 45,
+      scaleMode: 'actual',
+      positionMode: 'center'
+    });
+    expect(rot45.angleDeg).toBe(45);
+    const expectedBbox = (148 + 210) * Math.SQRT1_2;
+    expect(rot45.drawWidthMm).toBeCloseTo(expectedBbox, 1);
+    expect(rot45.drawHeightMm).toBeCloseTo(expectedBbox, 1);
+    expect(rot45.unrotatedDrawWidthMm).toBe(148);
+    expect(rot45.unrotatedDrawHeightMm).toBe(210);
+    expect(rot45.centerXMm).toBeCloseTo(105, 1);
+    expect(rot45.centerYMm).toBeCloseTo(148.5, 1);
+
+    const rot360 = computePrintPlacement({ widthMm: 148, heightMm: 210 }, {
+      paperFormat: 'A4',
+      contentRotation: 360
+    });
+    expect(rot360.angleDeg).toBe(0);
+
+    const d45 = computePdfLibDrawParams(rot45, 419.53, 595.28, 45);
+    expect(d45.rotateCcwDeg).toBe(-45);
+
+    const srcDoc = await PDFDocument.create();
+    srcDoc.addPage([419.53, 595.28]).drawText('35° Label');
+    const srcBytes = await srcDoc.save();
+    const out35 = await composePrintPdf(srcBytes, {
+      pageIndices: [0],
+      settings: {
+        paperFormat: 'A4',
+        contentRotation: 35,
+        scaleMode: 'custom',
+        customScalePercent: 80,
+        showCutBorder: true
+      }
+    });
+    const out35Doc = await PDFDocument.load(out35);
+    expect(out35Doc.getPageCount()).toBe(1);
+    expect(out35Doc.getPage(0).getSize().width).toBeCloseTo(595.28, 0);
+
+    expect(normalizeMultiTabCloseBehavior('close-all')).toBe('close-all');
+    expect(normalizeMultiTabCloseBehavior('close-current')).toBe('close-current');
+    expect(normalizeMultiTabCloseBehavior('ask')).toBe('ask');
+    expect(normalizeMultiTabCloseBehavior('invalid')).toBe('ask');
+    expect(loadReaderPrefs().multiTabCloseBehavior).toBe('ask');
   });
 });

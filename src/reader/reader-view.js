@@ -920,50 +920,6 @@ export function createReaderView({
     await printDialog.open({ tab, doc });
   }
 
-  function onKeyDown(e) {
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key.toLowerCase() === 'f') {
-      e.preventDefault();
-      toggleSearchBar(true);
-      return;
-    }
-    if (mod && e.key.toLowerCase() === 'o') {
-      e.preventDefault();
-      openFilePicker();
-      return;
-    }
-    if (mod && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      handleSave(e.shiftKey);
-      return;
-    }
-    if (mod && e.key.toLowerCase() === 'p') {
-      e.preventDefault();
-      handlePrint();
-      return;
-    }
-    if (mod && e.key.toLowerCase() === 'w') {
-      const tab = tabStore.getActiveTab();
-      if (tab) {
-        e.preventDefault();
-        closeReaderTab(tab.id);
-      }
-      return;
-    }
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (e.key === 'r' || e.key === 'R') {
-      rotateView();
-    } else if (e.key === 'F11') {
-      e.preventDefault();
-      setFullscreenReading(!fullscreenMode, { requestNative: true });
-    } else if (e.key === 'Escape' && fullscreenMode) {
-      setFullscreenReading(false, { requestNative: true });
-    }
-  }
-
-  window.addEventListener('keydown', onKeyDown);
-
   // Drag & drop directly onto reader
   root.addEventListener('dragover', (e) => e.preventDefault());
   root.addEventListener('drop', async (e) => {
@@ -994,20 +950,40 @@ export function createReaderView({
       const tab = tabStore.getActiveTab();
       if (tab) closeReaderTab(tab.id);
     },
+    closeAllTabs: async () => {
+      const ids = tabStore.state.tabs.map((t) => t.id);
+      for (const id of ids) {
+        const doc = pdfDocsCache.get(id);
+        if (doc) {
+          pdfDocsCache.delete(id);
+          await destroyPdfDoc(doc);
+        }
+        tabStore.closeTab(id);
+      }
+      await activateCurrentTab();
+    },
     toggleSidebar,
     setViewMode,
     setReadingMode,
     cycleSplitMode,
     toggleSearchBar,
     rotateView,
+    adjustZoom,
+    setFitMode,
+    isFullscreen: () => fullscreenMode,
+    exitFullscreen: () => setFullscreenReading(false, { requestNative: true }),
     toggleFullscreen: () => setFullscreenReading(!fullscreenMode, { requestNative: true }),
     handoffActiveToTool: (toolId) => {
       const tab = tabStore.getActiveTab();
       onSendToTool(toolId, tab ? { name: tab.name, bytes: tab.bytes, filePath: tab.filePath } : null);
     },
     getMenuState,
+    syncPrefsFromStorage: () => {
+      const latest = loadReaderPrefs();
+      prefs.rememberPosition = Boolean(latest.rememberPosition);
+      rememberCheck.checked = prefs.rememberPosition;
+    },
     cleanup: async () => {
-      window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('fullscreenchange', onNativeFullscreenChange);
       document.documentElement.classList.remove('is-fullscreen-reading');
       if (document.fullscreenElement) {

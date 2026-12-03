@@ -481,14 +481,14 @@ export async function composePrintPdf(bytes, { pageIndices = null, settings = {}
     });
 
     const intrinsicRot = (((srcPage.getRotation()?.angle || 0) % 360) + 360) % 360;
-    const totalRotCW = (intrinsicRot + norm.contentRotation) % 360;
-    const visWPt = totalRotCW === 90 || totalRotCW === 270 ? emb.height : emb.width;
-    const visHPt = totalRotCW === 90 || totalRotCW === 270 ? emb.width : emb.height;
+    const baseVisWPt = intrinsicRot === 90 || intrinsicRot === 270 ? emb.height : emb.width;
+    const baseVisHPt = intrinsicRot === 90 || intrinsicRot === 270 ? emb.width : emb.height;
 
     const placement = computePrintPlacement({
-      widthMm: visWPt * PT_TO_MM,
-      heightMm: visHPt * PT_TO_MM
+      widthMm: baseVisWPt * PT_TO_MM,
+      heightMm: baseVisHPt * PT_TO_MM
     }, norm);
+    const totalRotCW = (((intrinsicRot + norm.contentRotation) % 360) + 360) % 360;
     const draw = computePdfLibDrawParams(placement, emb.width, emb.height, totalRotCW);
 
     const outPage = out.addPage([draw.sheetWidthPt, draw.sheetHeightPt]);
@@ -502,10 +502,11 @@ export async function composePrintPdf(bytes, { pageIndices = null, settings = {}
 
     if (norm.showCutBorder) {
       outPage.drawRectangle({
-        x: draw.boxLeftPt,
-        y: draw.boxBottomPt,
-        width: draw.boxWidthPt,
-        height: draw.boxHeightPt,
+        x: draw.xPt,
+        y: draw.yPt,
+        width: draw.widthPt,
+        height: draw.heightPt,
+        rotate: degrees(draw.rotateCcwDeg),
         borderColor: rgb(0.65, 0.65, 0.65),
         borderWidth: 0.5
       });

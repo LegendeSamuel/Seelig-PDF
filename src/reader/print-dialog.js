@@ -29,9 +29,29 @@ const ALIGN_CELLS = [
   { id: 'br', label: 'Unten rechts' }
 ];
 
+const RESIZE_CORNERS = [
+  { id: 'nw', label: 'Oben links frei skalieren', rotateLabel: 'Oben links zum Drehen ziehen (Umschalt: 90°-Schritte)' },
+  { id: 'ne', label: 'Oben rechts frei skalieren', rotateLabel: 'Oben rechts zum Drehen ziehen (Umschalt: 90°-Schritte)' },
+  { id: 'sw', label: 'Unten links frei skalieren', rotateLabel: 'Unten links zum Drehen ziehen (Umschalt: 90°-Schritte)' },
+  { id: 'se', label: 'Unten rechts frei skalieren', rotateLabel: 'Unten rechts zum Drehen ziehen (Umschalt: 90°-Schritte)' }
+];
+
 function cleanNumStr(val) {
   const rounded = Math.round(Number(val) * 10) / 10;
   return Number.isFinite(rounded) ? String(rounded) : '0';
+}
+
+function normalizeAngleDeg(raw) {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 0;
+  const mod = Math.round((((num % 360) + 360) % 360) * 10) / 10;
+  return mod >= 360 ? 0 : mod;
+}
+
+function syncSliderVars(sliderEl) {
+  sliderEl.style.setProperty('--attr-min', sliderEl.min || '0');
+  sliderEl.style.setProperty('--attr-max', sliderEl.max || '100');
+  sliderEl.style.setProperty('--control-value', sliderEl.value || '0');
 }
 
 export function createPrintDialogController({
@@ -49,13 +69,13 @@ export function createPrintDialogController({
   let renderSeq = 0;
   let renderedCanvasKey = '';
   let lastPlacement = null;
+  let lastSizeInfo = null;
   let isBusy = false;
 
-  async function getCachedPageSize(pageNumber, extraRotation) {
-    const key = `${pageNumber}:${extraRotation}`;
-    if (pageSizeCache.has(key)) return pageSizeCache.get(key);
-    const info = await getPdfPagePhysicalSizeMm(activeDoc, pageNumber, extraRotation);
-    pageSizeCache.set(key, info);
+  async function getCachedPageSize(pageNumber) {
+    if (pageSizeCache.has(pageNumber)) return pageSizeCache.get(pageNumber);
+    const info = await getPdfPagePhysicalSizeMm(activeDoc, pageNumber, 0);
+    pageSizeCache.set(pageNumber, info);
     return info;
   }
 
@@ -73,6 +93,7 @@ export function createPrintDialogController({
     previewListPos = 0;
     renderedCanvasKey = '';
     lastPlacement = null;
+    lastSizeInfo = null;
     isBusy = false;
 
     const saved = loadPrintPrefs();
@@ -81,7 +102,7 @@ export function createPrintDialogController({
       ...saved,
       pageScope: 'all',
       pageRangeText: '',
-      contentRotation: (((Number(tab.rotation) || 0) % 360) + 360) % 360
+      contentRotation: normalizeAngleDeg(tab.rotation || 0)
     });
 
     buildDialogContent();
@@ -96,7 +117,7 @@ export function createPrintDialogController({
     const numPages = activeDoc.numPages;
     const currentPage = Math.max(1, Math.min(numPages, Math.trunc(Number(activeTab.currentPage) || 1)));
 
-    // --- Left: Preview & Telemetry ---
+    // --- Left: Interactive Preview & Telemetry ---
     const docSummary = el('div', { className: 'print-preview-header' },
       el('strong', { className: 'print-doc-name' }, sanitizeDisplayText(activeTab.name, 70)),
       el('span', { className: 'caption-copy', id: 'print-selected-count' }, `${numPages} ${numPages === 1 ? 'Seite' : 'Seiten'}`)
@@ -113,7 +134,35 @@ export function createPrintDialogController({
       title: 'Ziehen zum freien Positionieren auf dem Blatt'
     }, previewCanvas);
 
-    const sheetEl = el('div', { className: 'print-preview-sheet' }, guidesEl, marginBoxEl, pageWrapEl);
+    const clipLayerEl = el('div', { className: 'print-preview-clip-layer' },
+      guidesEl,
+      marginBoxEl,
+      pageWrapEl
+    );
+
+    const handlesFrameEl = el('div', { className: 'print-preview-transform-frame' },
+      ...RESIZE_CORNERS.map((corner) =>
+        el('button', {
+          type: 'button',
+          className: `print-corner-rotate-zone print-corner-rotate-zone--${corner.id}`,
+          dataset: { rotateCorner: corner.id },
+          'aria-label': corner.rotateLabel,
+          title: 'Ziehen zum Drehen (Umschalt: 90°-Raster)'
+        })
+      ),
+      ...RESIZE_CORNERS.map((corner) =>
+        el('button', {
+          type: 'button',
+          className: `print-resize-handle print-resize-handle--${corner.id}`,
+          dataset: { corner: corner.id },
+          'aria-label': corner.label,
+          title: 'Ziehen zum freien Skalieren'
+        })
+      )
+    );
+    const handlesLayerEl = el('div', { className: 'print-preview-handles-layer' }, handlesFrameEl);
+
+    const sheetEl = el('div', { className: 'print-preview-sheet' }, clipLayerEl, handlesLayerEl);
     const previewStage = el('div', { className: 'print-preview-stage' }, sheetEl);
 
     const clipAlert = el('div', {
@@ -206,12 +255,11 @@ export function createPrintDialogController({
 
     const scopeRadios = new Map();
     const scopeFieldset = el('fieldset', { className: 'radio-fieldset' }, el('legend', {}, 'Zu druckende Seiten'));
-    const scopeOptions = [
+    [
       { value: 'all', label: `Alle Seiten (1–${numPages})` },
       { value: 'current', label: `Aktuelle Seite (Seite ${currentPage})` },
       { value: 'custom', label: 'Benutzerdefinierter Bereich' }
-    ];
-    scopeOptions.forEach((opt, idx) => {
+    ].forEach((opt, idx) => {
       const id = `print-scope-${idx}`;
       const radio = el('input', {
         type: 'radio',
@@ -236,7 +284,7 @@ export function createPrintDialogController({
     });
     scopeFieldset.appendChild(pageRangeWrap);
 
-    // 2. Paper format & Orientation & Rotation
+    // 2. Paper format, Orientation & Free 360° Rotation
     const paperSelect = el('select', {
       id: 'print-paper-format',
       name: 'paperFormat',
@@ -302,19 +350,52 @@ export function createPrintDialogController({
     });
     orientationFieldset.appendChild(orientationRow);
 
-    const rotationSelect = el('select', {
-      id: 'print-content-rotation',
+    const rotationTicks = el('datalist', { id: 'print-rotation-ticks' },
+      ...[0, 90, 180, 270, 360].map((v) => el('option', { value: String(v) }))
+    );
+
+    const rotationRangeInput = el('input', {
+      type: 'range',
+      id: 'print-rotation-range',
+      min: 0,
+      max: 360,
+      step: 1,
+      list: 'print-rotation-ticks',
+      value: String(Math.round(settings.contentRotation)),
+      'aria-valuetext': `${cleanNumStr(settings.contentRotation)} Grad`
+    });
+    syncSliderVars(rotationRangeInput);
+
+    const rotationNumInput = el('input', {
+      type: 'number',
+      id: 'print-rotation-input',
       name: 'contentRotation',
-      onChange: () => {
-        settings.contentRotation = Number(rotationSelect.value) || 0;
-        renderedCanvasKey = '';
-        updatePreview();
-      }
-    },
-      el('option', { value: '0', selected: settings.contentRotation === 0 }, '0° (Original)'),
-      el('option', { value: '90', selected: settings.contentRotation === 90 }, '90° im Uhrzeigersinn'),
-      el('option', { value: '180', selected: settings.contentRotation === 180 }, '180°'),
-      el('option', { value: '270', selected: settings.contentRotation === 270 }, '270° (90° links)')
+      className: 'print-compact-num',
+      min: 0,
+      max: 360,
+      step: 0.5,
+      value: cleanNumStr(settings.contentRotation),
+      'aria-label': 'Drehwinkel in Grad'
+    });
+
+    const rotationGroup = el('div', { className: 'form-group' },
+      el('label', { htmlFor: 'print-rotation-range' }, 'Inhalt drehen (0°–360°)'),
+      el('div', { className: 'range-row' }, rotationRangeInput, rotationNumInput),
+      rotationTicks,
+      el('div', { className: 'print-preset-row' },
+        ...[0, 90, 180, 270].map((deg) =>
+          el('button', {
+            type: 'button',
+            className: 'tb-btn',
+            onClick: () => {
+              applyRotationPreservingCenter(deg);
+              clearFieldInvalid(rotationNumInput);
+              updatePreview();
+            }
+          }, `${deg}°`)
+        )
+      ),
+      el('span', { className: 'form-hint' }, 'Rastet bei 0°/90°/180°/270° ein · Umschalt gedrückt halten für reine 90°-Schritte (auch an den Ecken der Vorschau).')
     );
 
     const paperSection = el('div', { className: 'form-stack' },
@@ -323,42 +404,50 @@ export function createPrintDialogController({
         paperSelect
       ),
       customPaperWrap,
-      orientationFieldset,
-      el('div', { className: 'form-group' },
-        el('label', { htmlFor: 'print-content-rotation' }, 'Inhalt drehen'),
-        rotationSelect
-      )
+      orientationFieldset
     );
 
-    // 3. Scale Mode
+    // 3. Scale Mode + Free Scaling Slider & Presets
+    const scaleRangeInput = el('input', {
+      type: 'range',
+      id: 'print-scale-range',
+      min: 10,
+      max: 400,
+      step: 1,
+      value: String(Math.round(settings.customScalePercent)),
+      'aria-valuetext': `${cleanNumStr(settings.customScalePercent)} Prozent`
+    });
+    syncSliderVars(scaleRangeInput);
+
     const customScaleInput = el('input', {
       type: 'number',
       id: 'print-custom-scale',
       name: 'customScalePercent',
+      className: 'print-compact-num',
       min: 10,
       max: 400,
       step: 1,
-      value: String(settings.customScalePercent)
+      value: cleanNumStr(settings.customScalePercent),
+      'aria-label': 'Freier Maßstab in Prozent'
     });
+
     const customScalePresets = el('div', { className: 'print-preset-row' },
       ...[50, 75, 100, 141].map((pct) =>
         el('button', {
           type: 'button',
           className: 'tb-btn',
           onClick: () => {
-            settings.scaleMode = 'custom';
-            scaleRadios.get('custom').checked = true;
-            settings.customScalePercent = pct;
-            customScaleInput.value = String(pct);
+            applyScalePreservingCenter(pct);
             clearFieldInvalid(customScaleInput);
             updatePreview();
           }
         }, `${pct} %`)
       )
     );
-    const customScaleWrap = el('div', { className: 'form-group', hidden: settings.scaleMode !== 'custom' },
-      el('label', { htmlFor: 'print-custom-scale' }, 'Skalierung (%)'),
-      customScaleInput,
+
+    const freeScaleGroup = el('div', { className: 'form-group' },
+      el('label', { htmlFor: 'print-scale-range' }, 'Freier Maßstab (%)'),
+      el('div', { className: 'range-row' }, scaleRangeInput, customScaleInput),
       customScalePresets
     );
 
@@ -396,7 +485,6 @@ export function createPrintDialogController({
         checked: settings.scaleMode === opt.value,
         onChange: () => {
           settings.scaleMode = opt.value;
-          customScaleWrap.hidden = opt.value !== 'custom';
           marginWrap.hidden = opt.value !== 'fit' && opt.value !== 'shrink';
           updatePreview();
         }
@@ -404,7 +492,7 @@ export function createPrintDialogController({
       scaleRadios.set(opt.value, radio);
       scaleFieldset.appendChild(el('label', { htmlFor: id, className: 'choice-row' }, radio, opt.label));
     });
-    scaleFieldset.append(customScaleWrap, marginWrap);
+    scaleFieldset.append(freeScaleGroup, marginWrap);
 
     // 4. Position on Paper (Center default + Manual X / Y + 3x3 Snap Grid)
     const offsetXInput = el('input', {
@@ -559,7 +647,7 @@ export function createPrintDialogController({
       onClick: () => {
         settings = normalizePrintSettings({
           ...DEFAULT_PRINT_SETTINGS,
-          contentRotation: (((Number(activeTab?.rotation) || 0) % 360) + 360) % 360
+          contentRotation: normalizeAngleDeg(activeTab?.rotation || 0)
         });
         syncControlsFromSettings();
         setFormError('');
@@ -582,6 +670,14 @@ export function createPrintDialogController({
       cancelBtn
     );
 
+    const transformBlock = el('div', { className: 'print-transform-block' },
+      scaleFieldset,
+      el('hr', { className: 'print-transform-divider' }),
+      posFieldset,
+      el('hr', { className: 'print-transform-divider' }),
+      rotationGroup
+    );
+
     const form = el('form', {
       id: 'print-form',
       className: 'print-controls-pane form-stack',
@@ -594,8 +690,7 @@ export function createPrintDialogController({
     },
       scopeFieldset,
       paperSection,
-      scaleFieldset,
-      posFieldset,
+      transformBlock,
       el('label', { htmlFor: 'print-cut-border', className: 'choice-row' }, cutBorderCheck, 'Schnitt-/Rahmenlinie um Dokument drucken'),
       dpiFieldset,
       tipNote,
@@ -603,6 +698,45 @@ export function createPrintDialogController({
       progressBox,
       actionsRow
     );
+
+    // --- Center-Preserving Transform Helpers ---
+    function preserveCenterAfterChange(prevCenter) {
+      if (settings.positionMode !== 'manual' || !prevCenter || !lastSizeInfo) return;
+      const nextP = computePrintPlacement(lastSizeInfo, settings);
+      settings.offsetXMm = Math.round((prevCenter.x - nextP.drawWidthMm / 2) * 10) / 10;
+      settings.offsetYMm = Math.round((prevCenter.y - nextP.drawHeightMm / 2) * 10) / 10;
+      offsetXInput.value = cleanNumStr(settings.offsetXMm);
+      offsetYInput.value = cleanNumStr(settings.offsetYMm);
+    }
+
+    function applyRotationPreservingCenter(deg, { syncNumInput = true } = {}) {
+      const prevCenter = lastPlacement ? { x: lastPlacement.centerXMm, y: lastPlacement.centerYMm } : null;
+      const norm = normalizeAngleDeg(deg);
+      settings.contentRotation = norm;
+      rotationRangeInput.value = String(Math.round(norm));
+      rotationRangeInput.setAttribute('aria-valuetext', `${cleanNumStr(norm)} Grad`);
+      syncSliderVars(rotationRangeInput);
+      if (syncNumInput) {
+        rotationNumInput.value = cleanNumStr(norm);
+      }
+      preserveCenterAfterChange(prevCenter);
+    }
+
+    function applyScalePreservingCenter(pct, { syncNumInput = true } = {}) {
+      const prevCenter = lastPlacement ? { x: lastPlacement.centerXMm, y: lastPlacement.centerYMm } : null;
+      const clamped = Math.max(10, Math.min(400, Math.round(Number(pct) * 10) / 10));
+      settings.scaleMode = 'custom';
+      scaleRadios.get('custom').checked = true;
+      marginWrap.hidden = true;
+      settings.customScalePercent = clamped;
+      scaleRangeInput.value = String(Math.round(clamped));
+      scaleRangeInput.setAttribute('aria-valuetext', `${cleanNumStr(clamped)} Prozent`);
+      syncSliderVars(scaleRangeInput);
+      if (syncNumInput) {
+        customScaleInput.value = cleanNumStr(clamped);
+      }
+      preserveCenterAfterChange(prevCenter);
+    }
 
     // --- Validation & Live Sync Handlers ---
     function clearFieldInvalid(input, errEl = null) {
@@ -659,6 +793,7 @@ export function createPrintDialogController({
         { ok: validatePageRangeField(), el: pageRangeInput, msg: rangeErrorEl.textContent },
         { ok: validateNumberInput(customPaperWInput, 20, 2000, 'Papierbreite'), el: customPaperWInput, msg: customPaperWInput.validationMessage },
         { ok: validateNumberInput(customPaperHInput, 20, 2000, 'Papierhöhe'), el: customPaperHInput, msg: customPaperHInput.validationMessage },
+        { ok: validateNumberInput(rotationNumInput, 0, 360, 'Drehwinkel (°)'), el: rotationNumInput, msg: rotationNumInput.validationMessage },
         { ok: validateNumberInput(customScaleInput, 10, 400, 'Skalierung (%)'), el: customScaleInput, msg: customScaleInput.validationMessage },
         { ok: validateNumberInput(marginInput, 0, 100, 'Sicherheitsrand'), el: marginInput, msg: marginInput.validationMessage },
         { ok: validateNumberInput(offsetXInput, -500, 1000, 'X-Position'), el: offsetXInput, msg: offsetXInput.validationMessage },
@@ -705,10 +840,46 @@ export function createPrintDialogController({
       settings.customPaperHeightMm = val;
       updatePreview();
     });
-    wireNumberInput(customScaleInput, 10, 400, 'Skalierung (%)', (val) => {
-      settings.customScalePercent = val;
+
+    let shiftHeld = false;
+    rotationRangeInput.addEventListener('pointerdown', (e) => { shiftHeld = e.shiftKey; });
+    rotationRangeInput.addEventListener('pointermove', (e) => { shiftHeld = e.shiftKey; });
+    rotationRangeInput.addEventListener('keydown', (e) => { if (e.key === 'Shift') shiftHeld = true; });
+    rotationRangeInput.addEventListener('keyup', (e) => { if (e.key === 'Shift') shiftHeld = false; });
+
+    rotationRangeInput.addEventListener('input', () => {
+      clearFieldInvalid(rotationNumInput);
+      let deg = Number(rotationRangeInput.value);
+      if (shiftHeld) {
+        deg = Math.round(deg / 90) * 90;
+      } else {
+        const snapTargets = [0, 90, 180, 270, 360];
+        const snapped = snapTargets.find((t) => Math.abs(deg - t) <= 4);
+        if (snapped !== undefined) deg = snapped;
+      }
+      const normDeg = deg >= 360 ? 0 : deg;
+      applyRotationPreservingCenter(normDeg, { syncNumInput: true });
+      if (deg === 360) {
+        rotationRangeInput.value = '360';
+        syncSliderVars(rotationRangeInput);
+      }
       updatePreview();
     });
+    wireNumberInput(rotationNumInput, 0, 360, 'Drehwinkel (°)', (val) => {
+      applyRotationPreservingCenter(val, { syncNumInput: false });
+      updatePreview();
+    });
+
+    scaleRangeInput.addEventListener('input', () => {
+      clearFieldInvalid(customScaleInput);
+      applyScalePreservingCenter(Number(scaleRangeInput.value), { syncNumInput: true });
+      updatePreview();
+    });
+    wireNumberInput(customScaleInput, 10, 400, 'Skalierung (%)', (val) => {
+      applyScalePreservingCenter(val, { syncNumInput: false });
+      updatePreview();
+    });
+
     wireNumberInput(marginInput, 0, 100, 'Sicherheitsrand', (val) => {
       settings.marginMm = val;
       updatePreview();
@@ -749,13 +920,23 @@ export function createPrintDialogController({
     });
     offsetYInput.addEventListener('blur', () => validateNumberInput(offsetYInput, -500, 1000, 'Y-Position'));
 
-    // --- Pointer Drag on Preview Sheet ---
+    // --- Pointer Interactions on Preview Sheet (Move, Rotate Handle, Corner Scale) ---
     let dragState = null;
+
+    function getSheetCenterPx(sheetRect, placement) {
+      return {
+        x: sheetRect.left + (placement.centerXMm / placement.sheetWidthMm) * sheetRect.width,
+        y: sheetRect.top + (placement.centerYMm / placement.sheetHeightMm) * sheetRect.height
+      };
+    }
+
     pageWrapEl.addEventListener('pointerdown', (e) => {
       if (!lastPlacement || isBusy || e.button !== 0) return;
       const rect = sheetEl.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       dragState = {
+        mode: 'move',
+        target: pageWrapEl,
         pointerId: e.pointerId,
         startClientX: e.clientX,
         startClientY: e.clientY,
@@ -770,32 +951,120 @@ export function createPrintDialogController({
       e.preventDefault();
     });
 
-    pageWrapEl.addEventListener('pointermove', (e) => {
-      if (!dragState || e.pointerId !== dragState.pointerId) return;
-      const dxMm = ((e.clientX - dragState.startClientX) / dragState.sheetRect.width) * dragState.sheetW;
-      const dyMm = ((e.clientY - dragState.startClientY) / dragState.sheetRect.height) * dragState.sheetH;
-      const snapHalf = (v) => Math.max(-500, Math.min(1000, Math.round(v * 2) / 2));
-
-      settings.positionMode = 'manual';
-      posRadios.get('manual').checked = true;
-      settings.offsetXMm = snapHalf(dragState.startXMm + dxMm);
-      settings.offsetYMm = snapHalf(dragState.startYMm + dyMm);
-      offsetXInput.value = cleanNumStr(settings.offsetXMm);
-      offsetYInput.value = cleanNumStr(settings.offsetYMm);
-      clearFieldInvalid(offsetXInput);
-      clearFieldInvalid(offsetYInput);
-      updatePreview();
+    handlesFrameEl.querySelectorAll('.print-corner-rotate-zone').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        if (!lastPlacement || isBusy || e.button !== 0) return;
+        const rect = sheetEl.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const centerPx = getSheetCenterPx(rect, lastPlacement);
+        const startPointerAngle = Math.atan2(e.clientY - centerPx.y, e.clientX - centerPx.x) * (180 / Math.PI);
+        dragState = {
+          mode: 'rotate',
+          target: btn,
+          pointerId: e.pointerId,
+          centerPx,
+          startPointerAngle,
+          startRotation: settings.contentRotation
+        };
+        pageWrapEl.classList.add('is-dragging');
+        btn.setPointerCapture?.(e.pointerId);
+        e.preventDefault();
+        e.stopPropagation();
+      });
     });
 
-    function endDrag(e) {
+    handlesFrameEl.querySelectorAll('.print-resize-handle').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        if (!lastPlacement || isBusy || e.button !== 0) return;
+        const rect = sheetEl.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const centerPx = getSheetCenterPx(rect, lastPlacement);
+        const startDist = Math.max(10, Math.hypot(e.clientX - centerPx.x, e.clientY - centerPx.y));
+        dragState = {
+          mode: 'scale',
+          target: btn,
+          pointerId: e.pointerId,
+          centerPx,
+          startDist,
+          startScalePercent: lastPlacement.scalePercent
+        };
+        pageWrapEl.classList.add('is-dragging');
+        btn.setPointerCapture?.(e.pointerId);
+        e.preventDefault();
+        e.stopPropagation();
+      });
+    });
+
+    function onPointerMove(e) {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+
+      if (dragState.mode === 'move') {
+        const dxMm = ((e.clientX - dragState.startClientX) / dragState.sheetRect.width) * dragState.sheetW;
+        const dyMm = ((e.clientY - dragState.startClientY) / dragState.sheetRect.height) * dragState.sheetH;
+        const snapHalf = (v) => Math.max(-500, Math.min(1000, Math.round(v * 2) / 2));
+
+        settings.positionMode = 'manual';
+        posRadios.get('manual').checked = true;
+        settings.offsetXMm = snapHalf(dragState.startXMm + dxMm);
+        settings.offsetYMm = snapHalf(dragState.startYMm + dyMm);
+        offsetXInput.value = cleanNumStr(settings.offsetXMm);
+        offsetYInput.value = cleanNumStr(settings.offsetYMm);
+        clearFieldInvalid(offsetXInput);
+        clearFieldInvalid(offsetYInput);
+        updatePreview();
+        return;
+      }
+
+      if (dragState.mode === 'rotate') {
+        const curAngle = Math.atan2(e.clientY - dragState.centerPx.y, e.clientX - dragState.centerPx.x) * (180 / Math.PI);
+        let delta = curAngle - dragState.startPointerAngle;
+        if (delta > 180) delta -= 360;
+        if (delta < -180) delta += 360;
+        let deg = (((dragState.startRotation + delta) % 360) + 360) % 360;
+        if (e.shiftKey) {
+          deg = (Math.round(deg / 90) * 90) % 360;
+        } else {
+          const snapTargets = [0, 90, 180, 270, 360];
+          const snapped = snapTargets.find((t) => Math.abs(deg - t) <= 3);
+          deg = snapped !== undefined ? snapped % 360 : Math.round(deg * 2) / 2;
+        }
+        clearFieldInvalid(rotationNumInput);
+        applyRotationPreservingCenter(deg);
+        updatePreview();
+        return;
+      }
+
+      if (dragState.mode === 'scale') {
+        const dist = Math.hypot(e.clientX - dragState.centerPx.x, e.clientY - dragState.centerPx.y);
+        const rawScale = dragState.startScalePercent * (dist / dragState.startDist);
+        const snappedScale = Math.max(10, Math.min(400, Math.round(rawScale)));
+        clearFieldInvalid(customScaleInput);
+        applyScalePreservingCenter(snappedScale);
+        updatePreview();
+      }
+    }
+
+    function onPointerEnd(e) {
       if (dragState && e.pointerId === dragState.pointerId) {
         pageWrapEl.classList.remove('is-dragging');
-        pageWrapEl.releasePointerCapture?.(e.pointerId);
+        dragState.target?.releasePointerCapture?.(e.pointerId);
         dragState = null;
       }
     }
-    pageWrapEl.addEventListener('pointerup', endDrag);
-    pageWrapEl.addEventListener('pointercancel', endDrag);
+
+    pageWrapEl.addEventListener('pointermove', onPointerMove);
+    pageWrapEl.addEventListener('pointerup', onPointerEnd);
+    pageWrapEl.addEventListener('pointercancel', onPointerEnd);
+    handlesFrameEl.querySelectorAll('.print-corner-rotate-zone').forEach((btn) => {
+      btn.addEventListener('pointermove', onPointerMove);
+      btn.addEventListener('pointerup', onPointerEnd);
+      btn.addEventListener('pointercancel', onPointerEnd);
+    });
+    handlesFrameEl.querySelectorAll('.print-resize-handle').forEach((btn) => {
+      btn.addEventListener('pointermove', onPointerMove);
+      btn.addEventListener('pointerup', onPointerEnd);
+      btn.addEventListener('pointercancel', onPointerEnd);
+    });
 
     function syncControlsFromSettings() {
       scopeRadios.get(settings.pageScope).checked = true;
@@ -809,11 +1078,20 @@ export function createPrintDialogController({
       customPaperWrap.hidden = settings.paperFormat !== 'custom';
 
       orientationRadios.get(settings.orientation).checked = true;
-      rotationSelect.value = String(settings.contentRotation);
+
+      rotationRangeInput.value = String(Math.round(settings.contentRotation));
+      rotationRangeInput.setAttribute('aria-valuetext', `${cleanNumStr(settings.contentRotation)} Grad`);
+      syncSliderVars(rotationRangeInput);
+      rotationNumInput.value = cleanNumStr(settings.contentRotation);
+      clearFieldInvalid(rotationNumInput);
 
       scaleRadios.get(settings.scaleMode).checked = true;
-      customScaleInput.value = String(settings.customScalePercent);
-      customScaleWrap.hidden = settings.scaleMode !== 'custom';
+      scaleRangeInput.value = String(Math.round(settings.customScalePercent));
+      scaleRangeInput.setAttribute('aria-valuetext', `${cleanNumStr(settings.customScalePercent)} Prozent`);
+      syncSliderVars(scaleRangeInput);
+      customScaleInput.value = cleanNumStr(settings.customScalePercent);
+      clearFieldInvalid(customScaleInput);
+
       marginInput.value = String(settings.marginMm);
       marginWrap.hidden = settings.scaleMode !== 'fit' && settings.scaleMode !== 'shrink';
 
@@ -871,14 +1149,15 @@ export function createPrintDialogController({
       nextPageBtn.disabled = previewListPos >= selectedIndices.length - 1;
       pageStatusSpan.textContent = `Seite ${pageNum} von ${numPages} (Blatt ${previewListPos + 1}/${selectedIndices.length})`;
 
-      const sizeInfo = await getCachedPageSize(pageNum, settings.contentRotation);
+      const sizeInfo = await getCachedPageSize(pageNum);
       if (seq !== renderSeq) return;
 
+      lastSizeInfo = sizeInfo;
       const placement = computePrintPlacement(sizeInfo, settings);
       lastPlacement = placement;
 
-      // Scale preview sheet cleanly inside 320x370 viewport box
-      const boxScale = Math.min(320 / placement.sheetWidthMm, 370 / placement.sheetHeightMm);
+      // Scale preview sheet cleanly inside 310x340 viewport box (room for rotate handle above)
+      const boxScale = Math.min(310 / placement.sheetWidthMm, 340 / placement.sheetHeightMm);
       sheetEl.style.width = `${(placement.sheetWidthMm * boxScale).toFixed(1)}px`;
       sheetEl.style.height = `${(placement.sheetHeightMm * boxScale).toFixed(1)}px`;
 
@@ -894,17 +1173,40 @@ export function createPrintDialogController({
         marginBoxEl.hidden = true;
       }
 
-      pageWrapEl.style.left = `${((placement.xMm / placement.sheetWidthMm) * 100).toFixed(3)}%`;
-      pageWrapEl.style.top = `${((placement.yMm / placement.sheetHeightMm) * 100).toFixed(3)}%`;
-      pageWrapEl.style.width = `${((placement.drawWidthMm / placement.sheetWidthMm) * 100).toFixed(3)}%`;
-      pageWrapEl.style.height = `${((placement.drawHeightMm / placement.sheetHeightMm) * 100).toFixed(3)}%`;
+      const leftPct = `${((placement.centerXMm / placement.sheetWidthMm) * 100).toFixed(3)}%`;
+      const topPct = `${((placement.centerYMm / placement.sheetHeightMm) * 100).toFixed(3)}%`;
+      const widthPct = `${((placement.unrotatedDrawWidthMm / placement.sheetWidthMm) * 100).toFixed(3)}%`;
+      const heightPct = `${((placement.unrotatedDrawHeightMm / placement.sheetHeightMm) * 100).toFixed(3)}%`;
+      const transformCss = `translate(-50%, -50%) rotate(${placement.angleDeg}deg)`;
+
+      pageWrapEl.style.left = leftPct;
+      pageWrapEl.style.top = topPct;
+      pageWrapEl.style.width = widthPct;
+      pageWrapEl.style.height = heightPct;
+      pageWrapEl.style.transform = transformCss;
       pageWrapEl.classList.toggle('is-cut-border', settings.showCutBorder);
+
+      handlesFrameEl.style.left = leftPct;
+      handlesFrameEl.style.top = topPct;
+      handlesFrameEl.style.width = widthPct;
+      handlesFrameEl.style.height = heightPct;
+      handlesFrameEl.style.transform = transformCss;
 
       clipAlert.hidden = !placement.isClipped;
 
       if (settings.positionMode === 'center') {
         offsetXInput.value = cleanNumStr(placement.centeredXMm);
         offsetYInput.value = cleanNumStr(placement.centeredYMm);
+      }
+
+      if (settings.scaleMode !== 'custom') {
+        const clampedLive = Math.max(10, Math.min(400, Math.round(placement.scalePercent)));
+        scaleRangeInput.value = String(clampedLive);
+        scaleRangeInput.setAttribute('aria-valuetext', `${cleanNumStr(placement.scalePercent)} Prozent`);
+        syncSliderVars(scaleRangeInput);
+        if (document.activeElement !== customScaleInput) {
+          customScaleInput.value = cleanNumStr(placement.scalePercent);
+        }
       }
 
       for (const btn of alignButtons) {
@@ -923,17 +1225,19 @@ export function createPrintDialogController({
           ? 'Benutzerdefiniert'
           : (PAPER_FORMATS[settings.paperFormat]?.label.split(' (')[0] || settings.paperFormat);
       metaPaperVal.textContent = `${fmtName} · ${formatMm(placement.sheetWidthMm)} × ${formatMm(placement.sheetHeightMm)} mm (${placement.isLandscape ? 'Querformat' : 'Hochformat'})`;
-      metaPrintVal.textContent = `${formatMm(placement.drawWidthMm)} × ${formatMm(placement.drawHeightMm)} mm (${String(placement.scalePercent).replace('.', ',')} %)`;
+
+      const rotSuffix = placement.angleDeg !== 0 ? ` · ${formatMm(placement.angleDeg)}°` : '';
+      metaPrintVal.textContent = `${formatMm(placement.drawWidthMm)} × ${formatMm(placement.drawHeightMm)} mm (${String(placement.scalePercent).replace('.', ',')} %${rotSuffix})`;
       metaPosVal.textContent = `X ${formatMm(placement.xMm)} mm · Y ${formatMm(placement.yMm)} mm (${settings.positionMode === 'center' ? 'mittig zentriert' : 'manuell'})`;
 
-      const key = `${pageNum}:${settings.contentRotation}`;
+      const key = String(pageNum);
       if (renderedCanvasKey !== key) {
         const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-        const targetPxW = Math.max(220, placement.drawWidthMm * boxScale * dpr);
-        const renderScale = Math.max(0.6, Math.min(2.2, targetPxW / Math.max(1, sizeInfo.ptWidth)));
+        const targetPxW = Math.max(240, placement.unrotatedDrawWidthMm * boxScale * dpr);
+        const renderScale = Math.max(0.75, Math.min(2.2, targetPxW / Math.max(1, sizeInfo.ptWidth)));
         await renderPdfPageToCanvas(activeDoc, pageNum, previewCanvas, {
           scale: renderScale,
-          rotation: settings.contentRotation
+          rotation: 0
         });
         if (seq !== renderSeq) return;
         renderedCanvasKey = key;
@@ -978,7 +1282,7 @@ export function createPrintDialogController({
           const pageNum = indices[i] + 1;
           setBusyState(true, (i + 1) / indices.length, `Seite ${i + 1} von ${indices.length} wird gerendert …`);
 
-          const sizeInfo = await getCachedPageSize(pageNum, settings.contentRotation);
+          const sizeInfo = await getCachedPageSize(pageNum);
           const placement = computePrintPlacement(sizeInfo, settings);
 
           const sheet = el('div', {
@@ -989,19 +1293,30 @@ export function createPrintDialogController({
             }
           });
 
+          const canvasStyle = placement.angleDeg === 0
+            ? {
+                left: `${placement.xMm.toFixed(2)}mm`,
+                top: `${placement.yMm.toFixed(2)}mm`,
+                width: `${placement.unrotatedDrawWidthMm.toFixed(2)}mm`,
+                height: `${placement.unrotatedDrawHeightMm.toFixed(2)}mm`
+              }
+            : {
+                left: `${placement.centerXMm.toFixed(2)}mm`,
+                top: `${placement.centerYMm.toFixed(2)}mm`,
+                width: `${placement.unrotatedDrawWidthMm.toFixed(2)}mm`,
+                height: `${placement.unrotatedDrawHeightMm.toFixed(2)}mm`,
+                transform: `translate(-50%, -50%) rotate(${placement.angleDeg}deg)`,
+                transformOrigin: 'center center'
+              };
+
           const canvas = el('canvas', {
             className: settings.showCutBorder ? 'print-page-canvas is-cut-border' : 'print-page-canvas',
-            style: {
-              left: `${placement.xMm.toFixed(2)}mm`,
-              top: `${placement.yMm.toFixed(2)}mm`,
-              width: `${placement.drawWidthMm.toFixed(2)}mm`,
-              height: `${placement.drawHeightMm.toFixed(2)}mm`
-            }
+            style: canvasStyle
           });
 
           await renderPdfPageToCanvas(activeDoc, pageNum, canvas, {
             scale: renderDpiScale,
-            rotation: settings.contentRotation
+            rotation: 0
           });
 
           sheet.appendChild(canvas);

@@ -38,6 +38,7 @@
             <button type="button" data-menu-action="file-save">Speichern<span class="hint" aria-hidden="true">Strg+S</span></button>
             <button type="button" data-menu-action="file-save-as">Speichern unter …<span class="hint" aria-hidden="true">Strg+Umschalt+S</span></button>
             <button type="button" data-menu-action="file-print">Drucken …<span class="hint" aria-hidden="true">Strg+P</span></button>
+            <button type="button" data-menu-action="open-settings">Einstellungen …<span class="hint" aria-hidden="true">Strg+,</span></button>
             <hr>
             <button type="button" data-menu-action="file-close-tab">Aktiven Tab schließen<span class="hint" aria-hidden="true">Strg+W</span></button>
           </div>
@@ -215,6 +216,22 @@
       <button type="button" class="slider-btn" id="print-dialog-close" command="close" commandfor="print-dialog" aria-label="Druckdialog schließen">×</button>
     </div>
     <div id="print-dialog-body" class="dialog-body"></div>
+  </dialog>
+
+  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-dialog-title">
+    <div class="dialog-header">
+      <h1 id="settings-dialog-title">Einstellungen</h1>
+      <button type="button" class="slider-btn" id="settings-dialog-close" command="close" commandfor="settings-dialog" aria-label="Einstellungen schließen">×</button>
+    </div>
+    <div id="settings-dialog-body" class="dialog-body"></div>
+  </dialog>
+
+  <dialog id="close-tabs-dialog" aria-labelledby="close-tabs-dialog-title">
+    <div class="dialog-header">
+      <h1 id="close-tabs-dialog-title">Mehrere Tabs geöffnet</h1>
+      <button type="button" class="slider-btn" id="close-tabs-dialog-close" command="close" commandfor="close-tabs-dialog" aria-label="Dialog schließen">×</button>
+    </div>
+    <div id="close-tabs-dialog-body" class="dialog-body"></div>
   </dialog>
 
   <script type="module" src="/src/main.js"></script>

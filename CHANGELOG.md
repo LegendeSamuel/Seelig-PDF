@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.0
+- Neuer Einstellungsdialog (`Strg+,`) mit konfigurierbarem Verhalten beim Schließen mehrerer Tabs (nachfragen, alle Tabs & Fenster schließen, nur aktiven Tab schließen) sowie Reset für Lesepositionen und Druckeinstellungen
+- Rückfrage-Dialog beim Schließen des Desktop-Fensters mit mehreren offenen Tabs inklusive Deaktivierung störender WebView2-Browser-Kurzbefehle unter Windows
+- Erweiterter Druck- & Seitenlayout-Dialog: stufenlose Inhaltsdrehung (`0–360°`), freie Skalierung und interaktiver Transformationsrahmen mit Anfassern in der Live-Vorschau
+- Korrigierte Schnittlinien-Rotation beim verlustfreien Vektor-Export (`composePrintPdf`)
+
 ## v1.1.0
 - Neuer Druck- & Seitenlayout-Dialog (`Strg+P` / Toolbar-Button) mit interaktiver Live-Blattvorschau
 - Volle Größenkontrolle: **Tatsächliche Größe (100 % Originalmaß)** als Standard (z. B. A5-Label auf A4 mit weißem Rand), Einpassen, Übergroße Seiten verkleinern und freier Maßstab (%)
