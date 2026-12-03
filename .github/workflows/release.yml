@@ -19,11 +19,11 @@ jobs:
     name: Build Windows installers
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -81,7 +81,7 @@ jobs:
             throw 'No Windows installer was produced.'
           }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: desktop-windows
           path: release-assets/*
@@ -91,11 +91,11 @@ jobs:
     name: Build Linux packages
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -125,7 +125,7 @@ jobs:
             done
           test -n "$(find release-assets -maxdepth 1 -type f -print -quit)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: desktop-linux
           path: release-assets/*
@@ -145,11 +145,11 @@ jobs:
             arch: x64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -176,7 +176,7 @@ jobs:
             done
           test -n "$(find release-assets -maxdepth 1 -type f -name '*.dmg' -print -quit)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: desktop-macos-${{ matrix.arch }}
           path: release-assets/*
@@ -187,11 +187,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: [release-windows, release-linux, release-macos]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           pattern: desktop-*
           path: release-assets
@@ -237,6 +237,26 @@ jobs:
           cd release-assets
           sha256sum * > SHA256SUMS.txt
 
+      - name: Extract release notes from CHANGELOG
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          python3 - "$RELEASE_TAG" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          tag = sys.argv[1]
+          version = tag.lstrip("v")
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          match = re.search(rf"(?ms)^##\s+v{re.escape(version)}\s*\r?\n(.*?)(?=^##\s+|\Z)", text)
+          notes = match.group(1).strip() if match else ""
+          if not notes:
+              notes = f"Siehe GitHub-Release-Notizen fuer v{version}."
+          Path("release-notes.txt").write_text(notes + "\n", encoding="utf-8")
+          print(notes)
+          PY
+
       - name: Create or update draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -245,5 +265,5 @@ jobs:
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
           else
-            gh release create "$RELEASE_TAG" release-assets/* --draft --generate-notes --title "Seelig PDF $RELEASE_TAG"
+            gh release create "$RELEASE_TAG" release-assets/* --draft --notes-file release-notes.txt --title "Seelig PDF $RELEASE_TAG"
           fi
