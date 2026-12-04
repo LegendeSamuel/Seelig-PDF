@@ -20,7 +20,7 @@ Alle 33 Werkzeuge sowie der vollständige PDF-Reader arbeiten zu **100 % lokal a
 ## 3. Desktop-Härtung (Tauri v2 Allowlist & Consent-Updater)
 - **Keine allgemeinen FS- oder Shell-Capabilities:** [`src-tauri/capabilities/default.json`](src-tauri/capabilities/default.json) enthält **keine** `fs:allow-*`- oder `shell:allow-*`-Berechtigungen.
 - **Session-Allowlist statt freier Pfadübergabe:** Das Frontend darf niemals beliebige Dateipfade anfordern. Nur Pfade, die explizit über einen nativen OS-Dateidialog gewählt wurden oder per Windows-Dateiverknüpfung (`.pdf` Doppelklick / Single-Instance) eingingen, landen im Rust-`AppPathState` (`Mutex<HashSet<PathBuf>>`).
-- **Atomares Schreiben & Polyglot-Schutz in Rust:** `read_allowed_pdf` erzwingt das 100-MB-Limit, die `.pdf`-Endung, `%PDF-`-Header und blockiert HTML/SVG/MZ-Polyglots bereits im nativen Prozess; `save_pdf_file` prüft `%PDF-` und schreibt atomar über eine temporäre Datei mit anschließender Umbenennung.
+- **Atomares Schreiben & Polyglot-Schutz in Rust:** `read_allowed_pdf` erzwingt das 100-MB-Limit, die `.pdf`-Endung, `%PDF-`-Header und blockiert HTML/SVG/MZ-Polyglots bereits im nativen Prozess; `save_pdf_as` und `save_pdf_overwrite` prüfen `%PDF-` und schreiben atomar über eine temporäre Datei mit anschließender Umbenennung.
 - **Externe Links:** Nur `https://` wird über `tauri-plugin-opener` geöffnet.
 - **Consent-First & Signierte Updates:** Der Updater fragt niemals ohne Nutzeraktion nach dem Download/Neustart, und produktive Releases in [`src-tauri/tauri.release.conf.json`](src-tauri/tauri.release.conf.json) prüfen Ed25519-Signaturen gegen den fest eincompilierten `pubkey`.
 

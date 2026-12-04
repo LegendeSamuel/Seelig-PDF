@@ -53,8 +53,9 @@ So prüfst du den Download unabhängig, bevor du auf **„Weitere Informationen�
 1. **Herkunft & Build-Pipeline prüfen:** Der Installer wird öffentlich und nachvollziehbar durch [`.github/workflows/release.yml`](.github/workflows/release.yml) direkt aus diesem Quellcode erstellt — nicht lokal hochgeladen.
 2. **SHA-256-Prüfsumme vergleichen (PowerShell):**
    ```powershell
-   Get-FileHash .\Seelig-PDF_1.0.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Seelig.PDF_1.2.1_x64-setup.exe -Algorithm SHA256
    ```
+   *(Dateinamen enthalten die jeweilige `<Version>`, z. B. `Seelig.PDF_<Version>_x64-setup.exe`.)*
    Vergleiche den ausgegebenen Hash mit der Datei `SHA256SUMS.txt` auf der jeweiligen GitHub-Release-Seite.
 3. **Oder vollständig selbst kompilieren:** Alle Quellen liegen offen; mit `npm ci` und `npx tauri build` baust du die `.exe` in unter zwei Minuten selbst auf deinem Rechner.
 

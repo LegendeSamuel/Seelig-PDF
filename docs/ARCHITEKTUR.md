@@ -1,0 +1,80 @@
+# Architektur — Seelig PDF
+
+Stand: 04.12.2026 · Aufbau von Web-App und Desktop-Schale. Zahlen gemessen am Stand v1.2.1.
+
+## Überblick
+
+```
+Browser / Tauri-WebView
+ ├─ src/main.js ........ Routing, Menü, globale Kürzel, Dialoge
+ ├─ src/reader ......... Tabs, Viewport (pdf.js → <canvas>), Suche, Druckdialog
+ ├─ src/tools .......... 33 Werkzeuge (UI)
+ ├─ src/engine ......... pdf.js-Rendering + pdf-lib-Operationen
+ │    └─ src/workers/pdf.worker.js  (alle pdf-lib-Operationen, 60 s Timeout)
+ ├─ src/security ....... File-Guard, Trusted Types, Limits, Sanitizer
+ └─ src/platform ....... bridge.js → Tauri-Befehle (nur Desktop)
+Tauri-Schale (nur Desktop)
+ └─ src-tauri/src/lib.rs  Pfad-Allowlist, Datei-IO, Updater, Close-Guard
+```
+
+Es gibt kein Backend. Alles passiert im Browser-Prozess oder in der WebView.
+
+## Frontend (`src/`, 12.079 Zeilen in 43 Dateien)
+
+| Modul | Dateien | Zeilen | Aufgabe |
+|---|---|---|---|
+| `reader` | 7 | 3.086 | Tabs, Split-View, Suche, Themes, Rendering, Druckdialog |
+| `styles` | 4 | 2.297 | Seelig-Designs-Designsystem (`tokens.css`, `app.css`, `reader.css`, `fonts.css`) |
+| `tools` | 6 | 2.223 | Werkzeug-Implementierungen, `registry.js` |
+| `ui` | 10 | 1.631 | Hub, Menüleiste, Dialoge, Dropzone, Einstellungen |
+| `engine` | 8 | 1.545 | PDF-Verarbeitung (Render, Ops, Vergleich, Bilder) |
+| `security` | 4 | 382 | `file-guard.js`, `trusted-types.js`, `limits.js`, `sanitize.js` |
+| `platform` | 1 | 145 | `bridge.js` |
+| `workers` | 1 | 110 | `pdf.worker.js` |
+| (Wurzel) | 2 | 660 | `main.js`, `brand.js` |
+
+Routen: `#/` (Hub), `#/reader`, `#/tool/<id>`.
+
+## Reader und Druck
+
+- Anzeige: pdf.js rendert Seiten auf `<canvas>`, darüber eine reine `textContent`-Textebene (Suche, Auswahl).
+- **Druckdialog** (`src/reader/print-dialog.js`, Geometrie in `print-layout.js`): Maßstab (tatsächliche Größe, einpassen, verkleinern, frei 10–400 %), Zielpapier, Position (zentriert oder X/Y in mm), Drehung 0–360°, Direktdruck oder Vektor-Export.
+  - **Direktdruck:** Seiten werden mit 150/300/600 DPI auf `<canvas>` gerendert und in `#print-stage` als `.print-sheet` mit benannten `@page`-Regeln (`src/styles/reader.css`) gelegt, dann `window.print()`.
+  - **Vektor-Export:** `composePrintPdf` (`src/engine/ops/edit.js`, im Worker) bettet jede Seite per pdf-lib in ein Blatt im Zielformat ein. Verlustfrei.
+  - Geometrie (`computePrintPlacement`, `computePdfLibDrawParams`) ist reines JS ohne DOM und wird von UI und Worker geteilt.
+- Einstellungen und Lesepositionen liegen im `localStorage` (`seelig-pdf-reader-prefs`, `seelig-pdf-print-prefs`, `seelig-pdf-reading-positions`).
+
+## Desktop-Schale (`src-tauri/`, 2 Rust-Dateien, 469 Zeilen)
+
+- Tauri v2, Identifier `eu.seeligdesigns.pdf`, Fenster 1320×860 (min. 720×540), Ziele NSIS/MSI (Windows), AppImage/deb (Linux), DMG (macOS).
+- `lib.rs`: Befehle `pick_open_pdfs`, `read_allowed_pdf`, `save_pdf_as`, `save_pdf_overwrite`, `consume_launch_files`, `set_open_tab_count`, `confirm_close_window`. Dateizugriff nur über die Session-Allowlist (`AppPathState`).
+- Close-Guard: `CloseRequested` wird abgefangen, wenn mehr als ein Tab offen ist; das Frontend fragt nach (`seelig://close-requested`).
+- Windows: `AreBrowserAcceleratorKeysEnabled` wird abgeschaltet, damit `Strg+P` & Co. in der App ankommen.
+- Updater-Plugin wird nur registriert, wenn in der Konfiguration ein `pubkey` steht.
+- Capabilities (`capabilities/default.json`): `core:default`, `opener:allow-open-url`, `updater:default`. Kein Dateisystem, keine Shell.
+
+## Sicherheitsmodell
+
+Ausführlich in [`../SECURITY.md`](../SECURITY.md). Kern:
+
+- **Web:** CSP in `public/_headers` (`default-src 'none'`, Trusted Types `seelig-worker`, `frame-ancestors 'none'`), dazu HSTS, `X-Frame-Options: DENY`, `Permissions-Policy` ohne Berechtigungen.
+- **Desktop:** gleiche CSP in `src-tauri/tauri.conf.json`, `withGlobalTauri: false`.
+- **pdf.js gehärtet:** `isEvalSupported: false`, `enableScripting: false`, `useSystemFonts: false`.
+- **Updater:** Ed25519-Signatur, öffentlicher Schlüssel kommt beim Release aus dem GitHub-Secret `TAURI_SIGNING_PUBLIC_KEY`, Updates nur mit Zustimmung. Endpoint: `releases/latest/download/latest.json`.
+- Das Skript `scripts/security-audit.mjs` erzwingt diese Regeln (verbotene Muster, pdf.js-Flags, CSP, Capabilities, Lizenzen, `npm audit`).
+
+## Abhängigkeiten
+
+`pdfjs-dist 6.5.438`, `@cantoo/pdf-lib 2.11.1`, `fflate 0.8.3`, `uqr 0.1.3`, `@fontsource/lexend 5.3.0`, Tauri-API/Opener/Updater. Build und Test: Vite 8.3.8, Vitest 5.1.1, Playwright 1.65.1, Tauri CLI 2.12.6. Lizenzen: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+
+## Tests und CI
+
+- Unit (Vitest): 23 Tests in `tests/unit/` (Stand 04.12.2026, gemessen).
+- E2E (Playwright, inklusive Red-Team): 10 Tests in `tests/e2e/` (Stand v1.2.0).
+- Rust: 6 Tests in `lib.rs`, Clippy mit `-D warnings` (Stand v1.2.0).
+- **CI** (`.github/workflows/ci.yml`): Matrix Ubuntu 22.04, Windows, macOS. Je `npm run verify:all`, Cargo-Tests, Clippy; Linux baut AppImage/deb, macOS baut DMG ohne Signatur.
+- **Release** (`.github/workflows/release.yml`): siehe [RUNBOOK_RELEASE.md](RUNBOOK_RELEASE.md).
+
+## Web-Deployment
+
+Vorgesehen ist Cloudflare Pages (Build `npm run build`, Ausgabe `dist`, Domain `pdf.seelig-designs.eu`, `public/CNAME`). Eine Konfigurationsdatei dafür liegt nicht im Repo (siehe [BEKANNTE_LUECKEN.md](BEKANNTE_LUECKEN.md)).
