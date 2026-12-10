@@ -111,7 +111,11 @@ export function createReaderTabStore() {
     return state.tabs.find((t) => t.id === id) || null;
   }
 
-  function openTab({ name, bytes, filePath = null, docHash = null, initialPage = 1 }) {
+  /**
+   * @param {{ name: string, bytes?: Uint8Array | null, text?: string | null, kind?: 'pdf' | 'markdown',
+   *   filePath?: string | null, docHash?: string | null, initialPage?: number }} input
+   */
+  function openTab({ name, bytes = null, text = null, kind = 'pdf', filePath = null, docHash = null, initialPage = 1 }) {
     // Focus existing tab if same filePath is reopened
     if (filePath) {
       const existing = state.tabs.find((t) => t.filePath === filePath);
@@ -124,8 +128,10 @@ export function createReaderTabStore() {
 
     const tab = {
       id: `tab-${seq++}`,
-      name: name || 'dokument.pdf',
+      kind: kind === 'markdown' ? 'markdown' : 'pdf',
+      name: name || (kind === 'markdown' ? 'dokument.md' : 'dokument.pdf'),
       bytes,
+      text,
       filePath,
       docHash,
       currentPage: initialPage,
@@ -133,7 +139,8 @@ export function createReaderTabStore() {
       zoom: 1,
       zoomMode: 'fit-width', // 'fit-width' | 'fit-page' | 'custom'
       rotation: 0,
-      dirty: false
+      dirty: false,
+      fileHandle: null
     };
     state.tabs.push(tab);
     state.activeTabId = tab.id;

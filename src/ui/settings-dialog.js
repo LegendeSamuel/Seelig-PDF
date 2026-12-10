@@ -145,6 +145,11 @@ export function createCloseTabsDialog({
 
   function handleCloseRequest() {
     const tabs = tabStore?.state?.tabs || [];
+    const dirtyTabs = tabs.filter((t) => t.dirty);
+    if (dirtyTabs.length > 0 && dialog && body) {
+      showUnsavedWarning(dirtyTabs);
+      return;
+    }
     if (tabs.length <= 1) {
       onCloseAll();
       return;
@@ -214,7 +219,7 @@ export function createCloseTabsDialog({
 
     body.append(
       el('p', { className: 'muted-copy' },
-        `Es sind aktuell ${tabs.length} PDF-Tabs geöffnet (aktiv: „${activeName}“). Möchtest du alle Tabs und das Fenster schließen oder nur den aktuellen Tab schließen?`
+        `Es sind aktuell ${tabs.length} Tabs geöffnet (aktiv: „${activeName}“). Möchtest du alle Tabs und das Fenster schließen oder nur den aktuellen Tab schließen?`
       ),
       el('label', { htmlFor: 'close-tabs-remember', className: 'choice-row' },
         rememberCheck,
@@ -227,6 +232,36 @@ export function createCloseTabsDialog({
       )
     );
 
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function showUnsavedWarning(dirtyTabs) {
+    clear(body);
+    const names = dirtyTabs.map((t) => `„${sanitizeDisplayText(t.name, 60)}“`).join(', ');
+    body.append(
+      el('p', { className: 'muted-copy' },
+        `Ungespeicherte Änderungen in ${names}. Beim Schließen gehen sie verloren. Speichere die Datei vorher mit Strg+S.`
+      ),
+      el('div', { className: 'result-actions' },
+        el('button', {
+          type: 'button',
+          className: 'cta-button cta-button--filled',
+          autofocus: true,
+          onClick: () => {
+            if (dialog.open) dialog.close();
+          }
+        }, 'Zurück zum Dokument'),
+        el('button', {
+          type: 'button',
+          id: 'close-tabs-discard-btn',
+          className: 'cta-button cta-button--ghost',
+          onClick: () => {
+            if (dialog.open) dialog.close();
+            onCloseAll();
+          }
+        }, 'Ohne Speichern schließen')
+      )
+    );
     if (!dialog.open) dialog.showModal();
   }
 

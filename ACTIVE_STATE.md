@@ -1,15 +1,16 @@
 # ACTIVE_STATE
 
-**Last Updated:** 2026-12-04 01:10
-**Active Agent:** Antigravity (Doku-Runde)
-**Current Goal:** Doku vervollständigt (AGENTS.md, docs/, LICENSE). Produkt-Stand: v1.2.1 veröffentlicht (Windows, Linux, macOS).
+**Last Updated:** 2026-12-10 16:40
+**Active Agent:** Claude Code
+**Current Goal:** Markdown-Add-on v1.3.0 ist auf Branch `feat/markdown-tabs` fertig und geprüft (verify:all, cargo test/clippy grün), aber noch nicht committet. Plan: `docs/PLAN_MARKDOWN.md`.
 
 ## Next Steps
-1. Doku-Änderungen prüfen und committen (liegen uncommittet im Arbeitsbaum, nichts gepusht).
-2. Entscheiden: LICENSE (MIT) so übernehmen? Siehe `docs/BEKANNTE_LUECKEN.md`.
-3. Web-Deployment reproduzierbar machen (Cloudflare Pages nur als Prosa in der README beschrieben, keine `wrangler`-Datei).
+1. Samuel: `npx tauri dev` starten, eine echte `.md` per Doppelklick/Öffnen laden, bearbeiten, `Strg+S`, Diff prüfen (nur Desktop-Pfad ist noch nicht von Hand getestet).
+2. Nach OK: committen, Branch pushen, PR gegen `master`; Release v1.3.0 nach `docs/RUNBOOK_RELEASE.md`.
 
 ## Blockers / Gotchas
-- macOS-Builds unsigniert, Windows ohne EV-Zertifikat (bewusst, Budget).
+- Milkdown erst im eingehängten DOM erzeugen (`container` an `createMarkdownDocument`), sonst hängt `Editor.create()`; Rückrufe während des Aufbaus ignorieren (`editor` noch null).
+- Browser-Test im Pane: bei gleichem Hash lädt `navigate` nicht neu, Query (`?r=n`) anhängen, sonst läuft das alte Bundle.
+- Bekannte Grenzen (in ARCHITEKTUR.md): Suche/Druck nur für PDF, ausgerichtete Tabellenspalten linksbündig, CSP-Meldungen beim Einfügen von HTML mit Inline-Attributen, Safari fügt nur Klartext ein.
+- Office-App ist ein eigenes Projekt (`C:\dev\projekte\Seelig-Office`, ruht), siehe `docs/ENTSCHEIDUNGEN.md` Abschnitt 11.
 - Release-Filter mit `ConvertFrom-Json` nie für Löschbefehle nutzen (Löschvorfall 03.12.2026).
-- Sessions vor dem 04.12. nennen noch den alten Pfad `OneDrive\_Projekte\Seelig-PDF`.

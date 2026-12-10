@@ -9,19 +9,37 @@ use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 const MAX_PDF_BYTES: usize = 100 * 1024 * 1024; // 100 MB
+const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024; // 2 MB, wie validateTextBytes im Frontend
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DocKind {
+    Pdf,
+    Markdown,
+}
+
+impl DocKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            DocKind::Pdf => "pdf",
+            DocKind::Markdown => "markdown",
+        }
+    }
+}
 
 #[derive(Default)]
 struct AppPathState {
     allowed_paths: Mutex<HashSet<PathBuf>>,
     pending_launch_files: Mutex<Vec<String>>,
     open_tab_count: AtomicUsize,
+    dirty_tab_count: AtomicUsize,
     allow_close: AtomicBool,
 }
 
 #[derive(Serialize)]
-struct LoadedPdfPayload {
+struct LoadedDocumentPayload {
     path: String,
     name: String,
+    kind: &'static str,
     bytes: Vec<u8>,
 }
 
@@ -79,15 +97,46 @@ fn validate_pdf_bytes(bytes: &[u8]) -> Result<usize, String> {
     Err("Kein gültiger %PDF-Header gefunden.".into())
 }
 
+/// Markdown darf keine Binärdatei sein: kein MZ/ELF, keine NUL-Bytes, gültiges UTF-8, höchstens 2 MB.
+fn validate_text_bytes(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() > MAX_TEXT_BYTES {
+        return Err("Textdatei überschreitet das Limit von 2 MB.".into());
+    }
+    if bytes.starts_with(b"MZ") || bytes.starts_with(&[0x7F, b'E', b'L', b'F']) {
+        return Err("Binärdatei abgelehnt.".into());
+    }
+    if bytes.contains(&0) {
+        return Err("Ungültige NUL-Bytes in der Textdatei.".into());
+    }
+    std::str::from_utf8(bytes).map_err(|_| "Textdatei ist kein gültiges UTF-8.".to_string())?;
+    Ok(())
+}
+
+fn document_kind(path: &Path) -> Option<DocKind> {
+    let ext = path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => Some(DocKind::Pdf),
+        "md" | "markdown" => Some(DocKind::Markdown),
+        _ => None,
+    }
+}
+
 fn is_pdf_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.eq_ignore_ascii_case("pdf"))
-        .unwrap_or(false)
+    document_kind(path) == Some(DocKind::Pdf)
+}
+
+fn is_markdown_extension(path: &Path) -> bool {
+    document_kind(path) == Some(DocKind::Markdown)
 }
 
 fn sanitize_leaf_name(raw: &str) -> String {
-    let leaf = raw.rsplit(['/', '\\']).next().unwrap_or("dokument.pdf");
+    sanitize_leaf_name_with_ext(raw, "pdf")
+}
+
+/// Reiner Dateiname ohne Pfad und Sonderzeichen; erzwingt die Endung `ext` (ohne Punkt).
+fn sanitize_leaf_name_with_ext(raw: &str, ext: &str) -> String {
+    let fallback = format!("dokument.{ext}");
+    let leaf = raw.rsplit(['/', '\\']).next().unwrap_or(&fallback);
     let mut clean: String = leaf
         .chars()
         .map(|c| {
@@ -98,17 +147,21 @@ fn sanitize_leaf_name(raw: &str) -> String {
             }
         })
         .collect();
-    if !clean.to_ascii_lowercase().ends_with(".pdf") {
-        clean.push_str(".pdf");
+    let lower = clean.to_ascii_lowercase();
+    let has_ext = lower.ends_with(&format!(".{ext}"))
+        || (ext == "md" && lower.ends_with(".markdown"));
+    if !has_ext {
+        clean.push('.');
+        clean.push_str(ext);
     }
-    if clean.is_empty() {
-        "dokument.pdf".into()
+    if clean.trim_matches('.').is_empty() || clean.starts_with('.') {
+        fallback
     } else {
         clean
     }
 }
 
-fn register_existing_pdf_paths(args: &[String], state: &AppPathState) -> Vec<String> {
+fn register_existing_document_paths(args: &[String], state: &AppPathState) -> Vec<String> {
     let mut accepted = Vec::new();
     let Ok(mut allowed) = state.allowed_paths.lock() else {
         return accepted;
@@ -118,7 +171,7 @@ fn register_existing_pdf_paths(args: &[String], state: &AppPathState) -> Vec<Str
             continue;
         }
         let candidate = PathBuf::from(raw);
-        if !candidate.is_file() || !is_pdf_extension(&candidate) {
+        if !candidate.is_file() || document_kind(&candidate).is_none() {
             continue;
         }
         if let Ok(canonical) = fs::canonicalize(&candidate) {
@@ -129,7 +182,7 @@ fn register_existing_pdf_paths(args: &[String], state: &AppPathState) -> Vec<Str
     accepted
 }
 
-fn read_validated_pdf(canonical_path: &Path) -> Result<LoadedPdfPayload, String> {
+fn read_validated_pdf(canonical_path: &Path) -> Result<LoadedDocumentPayload, String> {
     let meta = fs::metadata(canonical_path).map_err(|e| format!("Datei nicht lesbar: {e}"))?;
     if !meta.is_file() {
         return Err("Pfad verweist nicht auf eine reguläre Datei.".into());
@@ -147,23 +200,69 @@ fn read_validated_pdf(canonical_path: &Path) -> Result<LoadedPdfPayload, String>
         .and_then(|n| n.to_str())
         .unwrap_or("dokument.pdf")
         .to_string();
-    Ok(LoadedPdfPayload {
+    Ok(LoadedDocumentPayload {
         path: canonical_path.to_string_lossy().into_owned(),
         name,
+        kind: DocKind::Pdf.as_str(),
         bytes,
     })
 }
 
+fn read_validated_markdown(canonical_path: &Path) -> Result<LoadedDocumentPayload, String> {
+    let meta = fs::metadata(canonical_path).map_err(|e| format!("Datei nicht lesbar: {e}"))?;
+    if !meta.is_file() {
+        return Err("Pfad verweist nicht auf eine reguläre Datei.".into());
+    }
+    if meta.len() as usize > MAX_TEXT_BYTES {
+        return Err("Textdatei überschreitet das Limit von 2 MB.".into());
+    }
+    let bytes = fs::read(canonical_path).map_err(|e| format!("Lesefehler: {e}"))?;
+    validate_text_bytes(&bytes)?;
+    let name = canonical_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("dokument.md")
+        .to_string();
+    Ok(LoadedDocumentPayload {
+        path: canonical_path.to_string_lossy().into_owned(),
+        name,
+        kind: DocKind::Markdown.as_str(),
+        bytes,
+    })
+}
+
+fn read_validated_document(canonical_path: &Path) -> Result<LoadedDocumentPayload, String> {
+    match document_kind(canonical_path) {
+        Some(DocKind::Pdf) => read_validated_pdf(canonical_path),
+        Some(DocKind::Markdown) => read_validated_markdown(canonical_path),
+        None => Err("Es sind ausschließlich .pdf- und .md-Dateien erlaubt.".into()),
+    }
+}
+
 fn write_atomic_pdf(target: &Path, bytes: &[u8]) -> Result<(), String> {
     validate_pdf_bytes(bytes)?;
+    write_atomic_bytes(target, bytes)
+}
+
+fn write_atomic_text(target: &Path, text: &str) -> Result<(), String> {
+    if !is_markdown_extension(target) {
+        return Err("Text wird nur als .md-Datei gespeichert.".into());
+    }
+    validate_text_bytes(text.as_bytes())?;
+    write_atomic_bytes(target, text.as_bytes())
+}
+
+fn write_atomic_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target
         .parent()
         .ok_or_else(|| "Ungültiger Zielordner.".to_string())?;
-    let file_stem = target
-        .file_stem()
+    static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let file_name = target
+        .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("seelig-tmp");
-    let tmp_name = format!(".{file_stem}.{}.tmp", std::process::id());
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(".{file_name}.{}-{seq}.tmp", std::process::id());
     let tmp_path = parent.join(tmp_name);
 
     let mut file = fs::File::create(&tmp_path).map_err(|e| format!("Temporäre Datei fehlgeschlagen: {e}"))?;
@@ -198,26 +297,37 @@ fn consume_launch_files(state: State<'_, AppPathState>) -> Vec<String> {
     }
 }
 
-#[tauri::command]
-fn read_allowed_pdf(path: String, state: State<'_, AppPathState>) -> Result<LoadedPdfPayload, String> {
-    let canonical = fs::canonicalize(&path).map_err(|e| format!("Ungültiger Pfad: {e}"))?;
-    let is_allowed = state
+fn is_path_allowed(state: &AppPathState, canonical: &Path) -> bool {
+    state
         .allowed_paths
         .lock()
-        .map(|set| set.contains(&canonical))
-        .unwrap_or(false);
-    if !is_allowed {
-        return Err("Zugriff verweigert: Dateipfad ist nicht in der Sitzungs-Allowlist.".into());
-    }
-    read_validated_pdf(&canonical)
+        .map(|set| set.contains(canonical))
+        .unwrap_or(false)
 }
 
 #[tauri::command]
-fn pick_open_pdfs(app: tauri::AppHandle, state: State<'_, AppPathState>) -> Result<Vec<LoadedPdfPayload>, String> {
+fn read_allowed_document(
+    path: String,
+    state: State<'_, AppPathState>,
+) -> Result<LoadedDocumentPayload, String> {
+    let canonical = fs::canonicalize(&path).map_err(|e| format!("Ungültiger Pfad: {e}"))?;
+    if !is_path_allowed(&state, &canonical) {
+        return Err("Zugriff verweigert: Dateipfad ist nicht in der Sitzungs-Allowlist.".into());
+    }
+    read_validated_document(&canonical)
+}
+
+#[tauri::command]
+fn pick_open_documents(
+    app: tauri::AppHandle,
+    state: State<'_, AppPathState>,
+) -> Result<Vec<LoadedDocumentPayload>, String> {
     let picked = app
         .dialog()
         .file()
+        .add_filter("Dokumente", &["pdf", "md", "markdown"])
         .add_filter("PDF-Dokumente", &["pdf"])
+        .add_filter("Markdown", &["md", "markdown"])
         .blocking_pick_files();
 
     let Some(file_paths) = picked else {
@@ -230,13 +340,13 @@ fn pick_open_pdfs(app: tauri::AppHandle, state: State<'_, AppPathState>) -> Resu
             continue;
         };
         let canonical = fs::canonicalize(&raw_path).map_err(|e| format!("Pfadfehler: {e}"))?;
-        if !is_pdf_extension(&canonical) {
-            return Err("Es sind ausschließlich .pdf-Dateien erlaubt.".into());
+        if document_kind(&canonical).is_none() {
+            return Err("Es sind ausschließlich .pdf- und .md-Dateien erlaubt.".into());
         }
         if let Ok(mut set) = state.allowed_paths.lock() {
             set.insert(canonical.clone());
         }
-        out.push(read_validated_pdf(&canonical)?);
+        out.push(read_validated_document(&canonical)?);
     }
     Ok(out)
 }
@@ -326,13 +436,80 @@ fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
     false
 }
 
-fn should_intercept_close(open_tabs: usize, allow_close: bool) -> bool {
-    open_tabs > 1 && !allow_close
+#[tauri::command]
+fn save_text_as(
+    app: tauri::AppHandle,
+    state: State<'_, AppPathState>,
+    default_name: String,
+    text: String,
+) -> Result<Option<SavedPdfPayload>, String> {
+    validate_text_bytes(text.as_bytes())?;
+    let safe_name = sanitize_leaf_name_with_ext(&default_name, "md");
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Markdown", &["md", "markdown"])
+        .set_file_name(&safe_name)
+        .blocking_save_file();
+
+    let Some(fp) = picked else {
+        return Ok(None);
+    };
+    let mut target = fp
+        .into_path()
+        .map_err(|_| "Ungültiger Speicherpfad.".to_string())?;
+    if !is_markdown_extension(&target) {
+        target.set_extension("md");
+    }
+
+    write_atomic_text(&target, &text)?;
+    let canonical = fs::canonicalize(&target).unwrap_or(target);
+    if let Ok(mut set) = state.allowed_paths.lock() {
+        set.insert(canonical.clone());
+    }
+    let name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&safe_name)
+        .to_string();
+    Ok(Some(SavedPdfPayload {
+        path: canonical.to_string_lossy().into_owned(),
+        name,
+    }))
 }
 
 #[tauri::command]
-fn set_open_tab_count(count: usize, state: State<'_, AppPathState>) {
+fn save_text_overwrite(
+    state: State<'_, AppPathState>,
+    path: String,
+    text: String,
+) -> Result<SavedPdfPayload, String> {
+    let canonical = fs::canonicalize(&path).map_err(|e| format!("Ungültiger Speicherpfad: {e}"))?;
+    if !is_path_allowed(&state, &canonical) {
+        return Err("Überschreiben verweigert: Pfad nicht in der Sitzungs-Allowlist.".into());
+    }
+    write_atomic_text(&canonical, &text)?;
+    let name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("dokument.md")
+        .to_string();
+    Ok(SavedPdfPayload {
+        path: canonical.to_string_lossy().into_owned(),
+        name,
+    })
+}
+
+/// Fenster schließen nur nach Rückfrage, wenn mehrere Tabs offen sind
+/// oder ein Markdown-Tab ungespeicherte Änderungen hat.
+fn should_intercept_close(open_tabs: usize, dirty_tabs: usize, allow_close: bool) -> bool {
+    !allow_close && (open_tabs > 1 || dirty_tabs > 0)
+}
+
+#[tauri::command]
+fn set_open_tab_count(count: usize, dirty: Option<usize>, state: State<'_, AppPathState>) {
     state.open_tab_count.store(count, Ordering::Relaxed);
+    state.dirty_tab_count.store(dirty.unwrap_or(0), Ordering::Relaxed);
     state.allow_close.store(false, Ordering::Relaxed);
 }
 
@@ -363,7 +540,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let state = app.state::<AppPathState>();
-            let opened = register_existing_pdf_paths(&args[1..], &state);
+            let opened = register_existing_document_paths(&args[1..], &state);
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.unminimize();
                 let _ = win.set_focus();
@@ -392,7 +569,7 @@ pub fn run() {
             }
             let args: Vec<String> = std::env::args().skip(1).collect();
             let state = app.state::<AppPathState>();
-            let opened = register_existing_pdf_paths(&args, &state);
+            let opened = register_existing_document_paths(&args, &state);
             if !opened.is_empty() {
                 if let Ok(mut pending) = state.pending_launch_files.lock() {
                     pending.extend(opened);
@@ -409,10 +586,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             consume_launch_files,
-            read_allowed_pdf,
-            pick_open_pdfs,
+            read_allowed_document,
+            pick_open_documents,
             save_pdf_as,
             save_pdf_overwrite,
+            save_text_as,
+            save_text_overwrite,
             set_open_tab_count,
             confirm_close_window
         ])
@@ -420,8 +599,9 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppPathState>();
                 let tabs = state.open_tab_count.load(Ordering::Relaxed);
+                let dirty = state.dirty_tab_count.load(Ordering::Relaxed);
                 let allowed = state.allow_close.load(Ordering::Relaxed);
-                if should_intercept_close(tabs, allowed) {
+                if should_intercept_close(tabs, dirty, allowed) {
                     api.prevent_close();
                     let _ = window.emit("seelig://close-requested", ());
                 }
@@ -496,10 +676,70 @@ mod tests {
 
     #[test]
     fn intercepts_close_only_with_multiple_tabs_until_confirmed() {
-        assert!(!should_intercept_close(0, false));
-        assert!(!should_intercept_close(1, false));
-        assert!(should_intercept_close(2, false));
-        assert!(should_intercept_close(5, false));
-        assert!(!should_intercept_close(2, true));
+        assert!(!should_intercept_close(0, 0, false));
+        assert!(!should_intercept_close(1, 0, false));
+        assert!(should_intercept_close(2, 0, false));
+        assert!(should_intercept_close(5, 0, false));
+        assert!(!should_intercept_close(2, 0, true));
+    }
+
+    #[test]
+    fn intercepts_close_for_single_dirty_tab() {
+        assert!(should_intercept_close(1, 1, false));
+        assert!(!should_intercept_close(1, 1, true));
+    }
+
+    #[test]
+    fn detects_document_kind_by_extension() {
+        assert_eq!(document_kind(Path::new("a.PDF")), Some(DocKind::Pdf));
+        assert_eq!(document_kind(Path::new("notes.md")), Some(DocKind::Markdown));
+        assert_eq!(document_kind(Path::new("notes.Markdown")), Some(DocKind::Markdown));
+        assert_eq!(document_kind(Path::new("evil.exe")), None);
+        assert_eq!(document_kind(Path::new("readme.txt")), None);
+        assert_eq!(document_kind(Path::new("noext")), None);
+    }
+
+    #[test]
+    fn validates_markdown_text() {
+        assert!(validate_text_bytes("# Titel\n\nÄpfel und Öl\n".as_bytes()).is_ok());
+        assert!(validate_text_bytes(b"MZ\x90\x00").is_err());
+        assert!(validate_text_bytes(b"\x7FELF\x02").is_err());
+        assert!(validate_text_bytes(b"abc\x00def").is_err());
+        assert!(validate_text_bytes(&[0x66, 0xFF, 0xFE]).is_err());
+        assert!(validate_text_bytes(&vec![b'a'; MAX_TEXT_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn markdown_reader_rejects_wrong_extension() {
+        let tmp = std::env::temp_dir().join(format!("seelig_kind_{}.txt", std::process::id()));
+        fs::write(&tmp, b"# Hallo").unwrap();
+        let canonical = fs::canonicalize(&tmp).unwrap();
+        assert!(read_validated_document(&canonical).is_err());
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn atomic_text_write_roundtrips_and_requires_md() {
+        let target = std::env::temp_dir().join(format!("seelig_atomic_{}.md", std::process::id()));
+        let text = "---\ntitle: x\n---\n\n# Überschrift\r\n";
+        write_atomic_text(&target, text).expect("text write succeeds");
+        assert_eq!(fs::read_to_string(&target).unwrap(), text);
+        let loaded = read_validated_document(&fs::canonicalize(&target).unwrap()).unwrap();
+        assert_eq!(loaded.kind, "markdown");
+        assert_eq!(loaded.bytes, text.as_bytes());
+        let _ = fs::remove_file(&target);
+
+        let wrong = std::env::temp_dir().join(format!("seelig_atomic_{}.txt", std::process::id()));
+        assert!(write_atomic_text(&wrong, "x").is_err());
+        assert!(!wrong.exists());
+    }
+
+    #[test]
+    fn sanitizes_markdown_leaf_names() {
+        assert_eq!(sanitize_leaf_name_with_ext("..\\..\\notiz", "md"), "notiz.md");
+        assert_eq!(sanitize_leaf_name_with_ext("plan.markdown", "md"), "plan.markdown");
+        assert_eq!(sanitize_leaf_name_with_ext("a<b>.md", "md"), "a-b-.md");
+        assert_eq!(sanitize_leaf_name("bericht"), "bericht.pdf");
+        assert_eq!(sanitize_leaf_name_with_ext("", "md"), "dokument.md");
     }
 }

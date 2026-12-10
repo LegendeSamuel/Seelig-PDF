@@ -1,11 +1,12 @@
 import { clear, el, svgIcon } from './dom.js';
 import { formatBytes, sanitizeDisplayText } from '../security/sanitize.js';
 import { validateBatchFiles, validateImageBytes, validatePdfBytes, validateTextBytes } from '../security/file-guard.js';
+import { ingestDocument } from '../documents/kinds.js';
 
 export function createDropzone({
   id = 'tool-file-input',
   accept = '.pdf,application/pdf',
-  kind = 'pdf', // 'pdf' | 'image' | 'text'
+  kind = 'pdf', // 'pdf' | 'image' | 'text' | 'document' (PDF oder Markdown nach Endung)
   multiple = false,
   label = 'Dateien auswählen oder hierher ziehen',
   hint = 'Maximal 100 MB pro Datei · Verarbeitung bleibt lokal im Browser',
@@ -156,6 +157,9 @@ export function createDropzone({
         } else if (kind === 'text') {
           const text = validateTextBytes(raw, cleanName);
           parsed.push({ name: cleanName, bytes: raw, text });
+        } else if (kind === 'document') {
+          const doc = ingestDocument({ name: cleanName, bytes: raw });
+          parsed.push({ name: doc.name, bytes: doc.bytes, kind: doc.kind, extra: doc.kind === 'markdown' ? 'Markdown' : null });
         }
       }
       state.files = multiple ? [...state.files, ...parsed] : [parsed[0]];

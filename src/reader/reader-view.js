@@ -5,9 +5,13 @@ import { announceAlert, announcePolite } from '../ui/announcer.js';
 import { sanitizeDisplayText } from '../security/sanitize.js';
 import {
   isDesktopApp,
-  openPdfFilesFromDesktopDialog,
-  savePdfFile
+  openDocumentsFromDesktopDialog,
+  openExternalUrl,
+  savePdfFile,
+  saveTextFile
 } from '../platform/bridge.js';
+import { DOCUMENT_KINDS, READER_ACCEPT, ingestDocument } from '../documents/kinds.js';
+import { createMarkdownWorkspace } from '../documents/markdown/markdown-workspace.js';
 import {
   clearSavedReadingPositions,
   computeDocHash,
@@ -19,49 +23,7 @@ import {
 import { createPdfViewport } from './pdf-viewport.js';
 import { searchPdfDocument } from './search.js';
 import { createPrintDialogController } from './print-dialog.js';
-
-function wireRovingFocusFallback(container, getItems, orientation = 'horizontal') {
-  if (typeof HTMLElement === 'undefined' || 'focusGroup' in HTMLElement.prototype) return;
-
-  function syncTabStops(activeEl = null) {
-    const items = getItems();
-    if (!items.length) return;
-    const chosen = activeEl && items.includes(activeEl) ? activeEl : items[0];
-    items.forEach((item) => {
-      item.tabIndex = item === chosen ? 0 : -1;
-    });
-  }
-
-  container.addEventListener('focusin', ({ target }) => {
-    const items = getItems();
-    if (items.includes(target)) syncTabStops(target);
-  });
-
-  container.addEventListener('keydown', (e) => {
-    const items = getItems();
-    if (!items.length) return;
-    const idx = items.indexOf(document.activeElement);
-    if (idx === -1) return;
-
-    const rtl = getComputedStyle(container).direction === 'rtl';
-    const nextKey = orientation === 'vertical' ? 'ArrowDown' : rtl ? 'ArrowLeft' : 'ArrowRight';
-    const prevKey = orientation === 'vertical' ? 'ArrowUp' : rtl ? 'ArrowRight' : 'ArrowLeft';
-
-    let nextIdx = null;
-    if (e.key === nextKey) nextIdx = (idx + 1) % items.length;
-    else if (e.key === prevKey) nextIdx = (idx - 1 + items.length) % items.length;
-    else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = items.length - 1;
-
-    if (nextIdx !== null) {
-      e.preventDefault();
-      syncTabStops(items[nextIdx]);
-      items[nextIdx].focus();
-    }
-  });
-
-  return syncTabStops;
-}
+import { wireRovingFocusFallback } from '../ui/roving-focus.js';
 
 export function createReaderView({
   tabStore,
@@ -80,10 +42,20 @@ export function createReaderView({
   let searchOpen = false;
   let fullscreenMode = false;
 
+  const isPdfTab = (tab) => Boolean(tab) && tab.kind !== DOCUMENT_KINDS.MARKDOWN;
+  const isMarkdownTab = (tab) => Boolean(tab) && tab.kind === DOCUMENT_KINDS.MARKDOWN;
+  const getActivePdfTab = () => {
+    const tab = tabStore.getActiveTab();
+    return isPdfTab(tab) ? tab : null;
+  };
+
   function getMenuState() {
-    const hasActivePdf = Boolean(tabStore.getActiveTab());
+    const activeTab = tabStore.getActiveTab();
+    const hasActivePdf = isPdfTab(activeTab);
     return {
       hasActivePdf,
+      hasActiveDocument: Boolean(activeTab),
+      activeKind: activeTab ? activeTab.kind : null,
       isReaderRoute: true,
       viewMode: prefs.viewMode,
       readingMode: prefs.readingMode,
@@ -125,7 +97,7 @@ export function createReaderView({
     className: 'reader-tablist',
     role: 'tablist',
     focusgroup: 'tablist nomemory',
-    'aria-label': 'Geöffnete PDF-Dokumente'
+    'aria-label': 'Geöffnete Dokumente'
   });
   const syncTabListFallback = wireRovingFocusFallback(tabList, () =>
     Array.from(tabList.querySelectorAll('[role="tab"]'))
@@ -136,8 +108,8 @@ export function createReaderView({
     {
       type: 'button',
       className: 'tb-btn',
-      title: 'Weitere PDF öffnen (Strg+O)',
-      'aria-label': 'Weitere PDF öffnen',
+      title: 'PDF oder Markdown öffnen (Strg+O)',
+      'aria-label': 'Weiteres Dokument öffnen',
       onClick: () => openFilePicker()
     },
     '+ Öffnen'
@@ -430,12 +402,14 @@ export function createReaderView({
   const emptyDropzone = createDropzone({
     id: 'reader-open-input',
     multiple: true,
-    label: 'PDF-Dateien zum Lesen auswählen oder hier ablegen',
-    hint: 'Mehrere Tabs · Volltextsuche · Nachtmodus · Split-View · 100 % lokal',
+    accept: READER_ACCEPT,
+    kind: 'document',
+    label: 'PDF- oder Markdown-Dateien auswählen oder hier ablegen',
+    hint: 'Mehrere Tabs · Volltextsuche · Nachtmodus · Split-View · Markdown bearbeiten · 100 % lokal',
     onFilesChange: async (files) => {
       if (!files.length) return;
       for (const f of files) {
-        await openPdfInReader(f);
+        await openDocumentInReader(f);
       }
       emptyDropzone.setFiles([]);
     }
@@ -445,7 +419,7 @@ export function createReaderView({
     'div',
     { className: 'reader-empty-state' },
     el('h2', {}, 'Bereit zum Lesen'),
-    el('p', { className: 'muted-copy' }, 'Öffne eine oder mehrere PDF-Dateien direkt im sicheren Browser-Reader.'),
+    el('p', { className: 'muted-copy' }, 'Öffne PDF-Dateien zum Lesen oder Markdown-Dateien (.md) zum Lesen und Bearbeiten, direkt und lokal.'),
     emptyDropzone.element,
     isDesktopApp()
       ? el(
@@ -462,20 +436,61 @@ export function createReaderView({
 
   const bodyGrid = el('div', { className: 'reader-body' }, sidebar, primaryPane, secondaryPane);
 
+  const markdownWorkspace = createMarkdownWorkspace({
+    onDirtyChange: (tabId, dirty) => {
+      tabStore.updateTab(tabId, { dirty });
+      renderTabsBar();
+    },
+    onOpenLink: (href) => {
+      openExternalUrl(href).catch(() => announceAlert('Link konnte nicht geöffnet werden.'));
+    }
+  });
+
+  const discardDialogBody = el('p', { className: 'muted-copy' });
+  let discardResolver = null;
+  const discardDialog = el(
+    'dialog',
+    { className: 'md-discard-dialog', 'aria-labelledby': 'md-discard-title' },
+    el('h2', { id: 'md-discard-title' }, 'Ungespeicherte Änderungen'),
+    discardDialogBody,
+    el(
+      'div',
+      { className: 'result-actions' },
+      el('button', { type: 'button', className: 'cta-button cta-button--ghost', autofocus: true, onClick: () => finishDiscard('cancel') }, 'Abbrechen'),
+      el('button', { type: 'button', className: 'cta-button cta-button--ghost', onClick: () => finishDiscard('discard') }, 'Verwerfen'),
+      el('button', { type: 'button', className: 'cta-button cta-button--filled', onClick: () => finishDiscard('save') }, 'Speichern')
+    )
+  );
+  function finishDiscard(value) {
+    if (discardDialog.open) discardDialog.close();
+    if (discardResolver) {
+      const done = discardResolver;
+      discardResolver = null;
+      done(value);
+    }
+  }
+  discardDialog.addEventListener('close', () => finishDiscard('cancel'));
+
+  /** @returns {Promise<'save' | 'discard' | 'cancel'>} */
+  function askDiscard(tab) {
+    discardDialogBody.textContent = `„${sanitizeDisplayText(tab.name, 60)}“ hat ungespeicherte Änderungen. Vor dem Schließen speichern?`;
+    discardDialog.showModal();
+    return new Promise((resolve) => {
+      discardResolver = resolve;
+    });
+  }
+
   // Hidden file input for Web "+ Öffnen"
   const hiddenWebInput = el('input', {
     type: 'file',
-    accept: '.pdf,application/pdf',
+    accept: READER_ACCEPT,
     multiple: true,
     className: 'visually-hidden',
     onChange: async () => {
       if (!hiddenWebInput.files?.length) return;
-      const { validatePdfBytes } = await import('../security/file-guard.js');
       for (const file of hiddenWebInput.files) {
         try {
-          const cleanName = sanitizeDisplayText(file.name, 90) || 'dokument.pdf';
-          const bytes = validatePdfBytes(new Uint8Array(await file.arrayBuffer()), cleanName);
-          await openPdfInReader({ name: cleanName, bytes });
+          await openDocumentInReader({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
         } catch (err) {
           announceAlert(err.message);
         }
@@ -484,13 +499,24 @@ export function createReaderView({
     }
   });
 
-  root.append(heading, tabBarRow, toolbar, searchBar, emptyState, bodyGrid, fullscreenExitBtn, hiddenWebInput);
+  root.append(
+    heading,
+    tabBarRow,
+    toolbar,
+    searchBar,
+    emptyState,
+    bodyGrid,
+    markdownWorkspace.element,
+    fullscreenExitBtn,
+    hiddenWebInput,
+    discardDialog
+  );
 
   async function openFilePicker() {
     if (isDesktopApp()) {
       try {
-        const picked = await openPdfFilesFromDesktopDialog();
-        for (const f of picked) await openPdfInReader(f);
+        const picked = await openDocumentsFromDesktopDialog();
+        for (const f of picked) await openDocumentInReader(f);
       } catch (err) {
         announceAlert(err.message);
       }
@@ -515,13 +541,30 @@ export function createReaderView({
     return tab;
   }
 
+  /**
+   * Öffnet PDF oder Markdown. Bytes aus Datei-Dialog, Drop oder Desktop-Start werden hier
+   * je nach Typ geprüft (PDF-Header bzw. striktes UTF-8).
+   */
+  async function openDocumentInReader({ name, bytes, filePath = null, kind }) {
+    const doc = ingestDocument({ name, bytes, filePath, kind });
+    if (doc.kind === DOCUMENT_KINDS.MARKDOWN) {
+      const tab = tabStore.openTab({ kind: doc.kind, name: doc.name, text: doc.text, filePath: doc.filePath });
+      await activateCurrentTab();
+      return tab;
+    }
+    return openPdfInReader({ name: doc.name, bytes: doc.bytes, filePath: doc.filePath });
+  }
+
   function syncBodyGridClasses() {
     const hasTabs = tabStore.state.tabs.length > 0;
+    const showPdf = isPdfTab(tabStore.getActiveTab());
     emptyState.hidden = hasTabs;
-    bodyGrid.hidden = !hasTabs;
-    btnPrint.disabled = !hasTabs;
+    bodyGrid.hidden = !showPdf;
+    toolbar.hidden = hasTabs && !showPdf;
+    if (!showPdf && searchOpen) toggleSearchBar(false);
+    btnPrint.disabled = !showPdf;
     sidebar.hidden = !prefs.sidebarOpen;
-    const isSplit = tabStore.state.splitMode !== 'off' && hasTabs;
+    const isSplit = tabStore.state.splitMode !== 'off' && showPdf;
     secondaryPane.hidden = !isSplit;
     bodyGrid.classList.toggle('is-sidebar-collapsed', !prefs.sidebarOpen);
     bodyGrid.classList.toggle('is-split', isSplit);
@@ -548,7 +591,9 @@ export function createReaderView({
             if (e.button === 1) closeReaderTab(tab.id);
           }
         },
-        el('span', { className: 'reader-tab-title' }, `${tab.dirty ? '• ' : ''}${sanitizeDisplayText(tab.name, 60)}`)
+        isMarkdownTab(tab) ? el('span', { className: 'reader-tab-kind', 'aria-hidden': 'true' }, 'MD') : null,
+        el('span', { className: 'reader-tab-title' }, `${tab.dirty ? '• ' : ''}${sanitizeDisplayText(tab.name, 60)}`),
+        tab.dirty ? el('span', { className: 'visually-hidden' }, ' (ungespeichert)') : null
       );
       const closeBtn = el(
         'button',
@@ -568,14 +613,27 @@ export function createReaderView({
     if (syncTabListFallback) syncTabListFallback();
   }
 
-  async function closeReaderTab(tabId) {
+  /** @returns {Promise<boolean>} false, wenn der Nutzer das Schließen abbricht */
+  async function closeReaderTab(tabId, { skipConfirm = false } = {}) {
+    const tab = tabStore.getTabById(tabId);
+    if (!tab) return true;
+    if (isMarkdownTab(tab) && tab.dirty && !skipConfirm) {
+      const choice = await askDiscard(tab);
+      if (choice === 'cancel') return false;
+      if (choice === 'save') {
+        const saved = await saveMarkdownTab(tab, false);
+        if (!saved) return false;
+      }
+    }
     const doc = pdfDocsCache.get(tabId);
     if (doc) {
       pdfDocsCache.delete(tabId);
       await destroyPdfDoc(doc);
     }
+    if (isMarkdownTab(tab)) await markdownWorkspace.dispose(tabId);
     tabStore.closeTab(tabId);
     await activateCurrentTab();
+    return true;
   }
 
   function updateSidebarActiveThumb(pageNumber) {
@@ -587,7 +645,7 @@ export function createReaderView({
 
   async function renderSidebarContent() {
     clear(sidebarScroll);
-    const tab = tabStore.getActiveTab();
+    const tab = getActivePdfTab();
     if (!tab) return;
     const doc = await ensurePdfDocForTab(tab);
 
@@ -675,16 +733,17 @@ export function createReaderView({
 
   async function renderSecondaryPane() {
     clear(splitTargetSelect);
-    for (const t of tabStore.state.tabs) {
+    for (const t of tabStore.state.tabs.filter(isPdfTab)) {
       splitTargetSelect.appendChild(
         el('option', { value: t.id, selected: t.id === tabStore.state.splitSecondTabId }, sanitizeDisplayText(t.name, 40))
       );
     }
     if (tabStore.state.splitMode === 'off') return;
+    const secondTab = tabStore.getTabById(tabStore.state.splitSecondTabId);
     const targetTab =
       tabStore.state.splitMode === 'same-doc'
-        ? tabStore.getActiveTab()
-        : tabStore.getTabById(tabStore.state.splitSecondTabId) || tabStore.getActiveTab();
+        ? getActivePdfTab()
+        : (isPdfTab(secondTab) ? secondTab : null) || getActivePdfTab();
     if (!targetTab) return;
     const doc = await ensurePdfDocForTab(targetTab);
     await secondaryViewport.setLayoutOptions({ readingMode: prefs.readingMode, viewMode: 'single' });
@@ -696,11 +755,24 @@ export function createReaderView({
     syncBodyGridClasses();
     const tab = tabStore.getActiveTab();
     if (!tab) {
+      markdownWorkspace.hide();
       pageNumInput.value = '1';
       pageTotalSpan.textContent = '/ 0';
       clear(sidebarScroll);
       return;
     }
+
+    if (isMarkdownTab(tab)) {
+      try {
+        const mdDoc = await markdownWorkspace.show(tab);
+        if (tabStore.state.activeTabId === tab.id) mdDoc.focus();
+        announcePolite(`${tab.name} geöffnet (Markdown).`);
+      } catch (err) {
+        announceAlert(err instanceof Error ? err.message : 'Markdown-Editor konnte nicht geladen werden.');
+      }
+      return;
+    }
+    markdownWorkspace.hide();
 
     const doc = await ensurePdfDocForTab(tab);
     pageTotalSpan.textContent = `/ ${doc.numPages}`;
@@ -723,21 +795,21 @@ export function createReaderView({
   }
 
   function jumpPageDelta(delta) {
-    const tab = tabStore.getActiveTab();
+    const tab = getActivePdfTab();
     if (!tab || !tab.pageCount) return;
     const next = Math.max(1, Math.min(tab.pageCount, tab.currentPage + delta));
     primaryViewport.scrollToPage(next);
   }
 
   pageNumInput.addEventListener('change', () => {
-    const tab = tabStore.getActiveTab();
+    const tab = getActivePdfTab();
     if (!tab || !tab.pageCount) return;
     const n = Math.max(1, Math.min(tab.pageCount, Math.trunc(Number(pageNumInput.value) || 1)));
     primaryViewport.scrollToPage(n);
   });
 
   async function adjustZoom(delta) {
-    const tab = tabStore.getActiveTab();
+    const tab = getActivePdfTab();
     if (!tab) return;
     const base = tab.zoomMode === 'custom' ? tab.zoom : primaryViewport.getResolvedZoomPercent() / 100;
     tab.zoom = Math.max(0.3, Math.min(3, Math.round((base + delta) * 100) / 100));
@@ -747,7 +819,7 @@ export function createReaderView({
   }
 
   async function setFitMode(mode) {
-    const tab = tabStore.getActiveTab();
+    const tab = getActivePdfTab();
     if (!tab) return;
     tab.zoomMode = mode;
     zoomLabelSpan.textContent = mode === 'fit-width' ? 'Breite' : 'Seite';
@@ -755,7 +827,7 @@ export function createReaderView({
   }
 
   async function rotateView() {
-    const tab = tabStore.getActiveTab();
+    const tab = getActivePdfTab();
     if (!tab) return;
     tab.rotation = (tab.rotation + 90) % 360;
     await primaryViewport.setLayoutOptions({ rotation: tab.rotation });
@@ -813,8 +885,8 @@ export function createReaderView({
   document.addEventListener('fullscreenchange', onNativeFullscreenChange);
 
   async function cycleSplitMode() {
-    const tabs = tabStore.state.tabs;
-    if (!tabs.length) return;
+    const tabs = tabStore.state.tabs.filter(isPdfTab);
+    if (!tabs.length || !getActivePdfTab()) return;
     const next =
       tabStore.state.splitMode === 'off'
         ? (tabs.length > 1 ? 'two-tabs' : 'same-doc')
@@ -827,7 +899,9 @@ export function createReaderView({
   }
 
   function toggleSearchBar(forceState = null) {
-    searchOpen = forceState !== null ? forceState : !searchOpen;
+    const next = forceState !== null ? forceState : !searchOpen;
+    if (next && !getActivePdfTab()) return;
+    searchOpen = next;
     searchBar.hidden = !searchOpen;
     btnSearchToggle.setAttribute('aria-pressed', String(searchOpen));
     if (searchOpen) {
@@ -843,7 +917,7 @@ export function createReaderView({
   }
 
   async function runSearch() {
-    const tab = tabStore.getActiveTab();
+    const tab = getActivePdfTab();
     if (!tab) return;
     const doc = await ensurePdfDocForTab(tab);
     const res = await searchPdfDocument(doc, searchInput.value);
@@ -893,9 +967,44 @@ export function createReaderView({
     }
   });
 
+  /** @returns {Promise<boolean>} true, wenn gespeichert wurde */
+  async function saveMarkdownTab(tab, forceSaveAs) {
+    try {
+      const pendingDoc = await markdownWorkspace.get(tab.id);
+      const mdDoc = pendingDoc ? await pendingDoc : null;
+      const text = mdDoc ? mdDoc.getText() : tab.text ?? '';
+      const res = await saveTextFile({
+        text,
+        defaultName: tab.name,
+        existingPath: tab.filePath,
+        fileHandle: tab.fileHandle,
+        forceSaveAs
+      });
+      if (!res.saved) return false;
+      if (mdDoc) mdDoc.markSaved(text);
+      tabStore.updateTab(tab.id, {
+        text,
+        filePath: res.path || tab.filePath,
+        fileHandle: res.fileHandle || tab.fileHandle,
+        name: res.name || tab.name,
+        dirty: false
+      });
+      renderTabsBar();
+      announcePolite('Markdown gespeichert.');
+      return true;
+    } catch (err) {
+      announceAlert(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.');
+      return false;
+    }
+  }
+
   async function handleSave(forceSaveAs) {
     const tab = tabStore.getActiveTab();
     if (!tab) return;
+    if (isMarkdownTab(tab)) {
+      await saveMarkdownTab(tab, forceSaveAs);
+      return;
+    }
     try {
       const res = await savePdfFile({
         bytes: tab.bytes,
@@ -914,7 +1023,7 @@ export function createReaderView({
   }
 
   async function handlePrint() {
-    const tab = tabStore.getActiveTab();
+    const tab = getActivePdfTab();
     if (!tab) return;
     const doc = await ensurePdfDocForTab(tab);
     await printDialog.open({ tab, doc });
@@ -926,12 +1035,9 @@ export function createReaderView({
     e.preventDefault();
     const files = Array.from(e.dataTransfer?.files || []);
     if (!files.length) return;
-    const { validatePdfBytes } = await import('../security/file-guard.js');
     for (const f of files) {
       try {
-        const cleanName = sanitizeDisplayText(f.name, 90) || 'dokument.pdf';
-        const bytes = validatePdfBytes(new Uint8Array(await f.arrayBuffer()), cleanName);
-        await openPdfInReader({ name: cleanName, bytes });
+        await openDocumentInReader({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
       } catch (err) {
         announceAlert(err.message);
       }
@@ -943,6 +1049,9 @@ export function createReaderView({
   return {
     element: root,
     openPdfInReader,
+    openDocumentInReader,
+    /** Namen der Tabs mit ungespeicherten Änderungen (für Fenster-Schließen und beforeunload). */
+    getDirtyTabNames: () => tabStore.state.tabs.filter((t) => t.dirty).map((t) => t.name),
     openFilePicker,
     handleSave,
     handlePrint,
@@ -960,6 +1069,7 @@ export function createReaderView({
         }
         tabStore.closeTab(id);
       }
+      await markdownWorkspace.disposeAll();
       await activateCurrentTab();
     },
     toggleSidebar,
@@ -974,7 +1084,7 @@ export function createReaderView({
     exitFullscreen: () => setFullscreenReading(false, { requestNative: true }),
     toggleFullscreen: () => setFullscreenReading(!fullscreenMode, { requestNative: true }),
     handoffActiveToTool: (toolId) => {
-      const tab = tabStore.getActiveTab();
+      const tab = getActivePdfTab();
       onSendToTool(toolId, tab ? { name: tab.name, bytes: tab.bytes, filePath: tab.filePath } : null);
     },
     getMenuState,
@@ -996,6 +1106,7 @@ export function createReaderView({
         await destroyPdfDoc(doc);
       }
       pdfDocsCache.clear();
+      await markdownWorkspace.disposeAll();
     }
   };
 }
