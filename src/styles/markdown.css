@@ -1,0 +1,400 @@
+/* Markdown-Tabs: WYSIWYG-Editor (Milkdown/ProseMirror) im Reader.
+   Basisregeln aus prosemirror-view/style/prosemirror.css und prosemirror-tables
+   (beide MIT) übernommen und auf die Design-Tokens umgestellt. */
+
+/* ---------- Arbeitsfläche ---------- */
+.md-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.md-workspace[hidden],
+.md-document[hidden],
+.md-scroll[hidden],
+.md-source[hidden] {
+  display: none;
+}
+
+.md-document {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.md-toolbar .tb-btn {
+  min-inline-size: 2.1rem;
+}
+
+.md-tb-bold {
+  font-weight: 700;
+}
+
+.md-tb-italic {
+  font-style: italic;
+}
+
+.md-tb-strike {
+  text-decoration: line-through;
+}
+
+.md-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: var(--bg);
+  padding: var(--space-4) var(--space-2) var(--space-8);
+}
+
+.md-page {
+  max-inline-size: 78ch;
+  margin-inline: auto;
+}
+
+/* ---------- ProseMirror-Basis ---------- */
+.md-editor-surface {
+  position: relative;
+  min-block-size: 60vh;
+  outline: none;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+  caret-color: var(--amber);
+  color: var(--text-soft);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 300;
+  line-height: 1.7;
+}
+
+.md-editor-surface:focus-visible {
+  outline: none;
+}
+
+.md-editor-surface pre {
+  white-space: pre-wrap;
+}
+
+.md-editor-surface li {
+  position: relative;
+}
+
+.ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+
+.ProseMirror-hideselection {
+  caret-color: transparent;
+}
+
+.md-editor-surface [draggable][contenteditable="false"] {
+  user-select: text;
+}
+
+.ProseMirror-selectednode {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+li.ProseMirror-selectednode {
+  outline: none;
+}
+
+li.ProseMirror-selectednode::after {
+  content: "";
+  position: absolute;
+  inset: -2px -2px -2px -32px;
+  border: 2px solid var(--amber);
+  pointer-events: none;
+}
+
+img.ProseMirror-separator {
+  display: inline !important;
+  border: none !important;
+  margin: 0 !important;
+}
+
+.ProseMirror-gapcursor {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+}
+
+.ProseMirror-gapcursor::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: -2px;
+  width: 20px;
+  border-top: 1px solid var(--text);
+}
+
+.ProseMirror-focused .ProseMirror-gapcursor {
+  display: block;
+}
+
+/* ---------- Typografie im Dokument ---------- */
+.md-editor-surface > * + * {
+  margin-block-start: 0.9em;
+}
+
+.md-editor-surface h1,
+.md-editor-surface h2,
+.md-editor-surface h3,
+.md-editor-surface h4,
+.md-editor-surface h5,
+.md-editor-surface h6 {
+  color: var(--text);
+  line-height: 1.25;
+  margin-block: 1.6em 0.5em;
+}
+
+.md-editor-surface > :first-child {
+  margin-block-start: 0;
+}
+
+.md-editor-surface h1 {
+  font-size: 2rem;
+  font-weight: 300;
+  color: var(--amber);
+}
+
+.md-editor-surface h2 {
+  font-size: 1.5rem;
+  font-weight: 400;
+  padding-block-end: 0.3em;
+  border-block-end: 1px solid var(--line);
+}
+
+.md-editor-surface h3 {
+  font-size: 1.2rem;
+  font-weight: 500;
+}
+
+.md-editor-surface h4,
+.md-editor-surface h5,
+.md-editor-surface h6 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.md-editor-surface p {
+  margin-block: 0;
+}
+
+.md-editor-surface strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.md-editor-surface a {
+  color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.md-editor-surface a:hover {
+  color: var(--gold);
+}
+
+.md-editor-surface ul,
+.md-editor-surface ol {
+  padding-inline-start: 1.6em;
+  margin-block: 0.4em;
+}
+
+.md-editor-surface li > p {
+  margin: 0;
+}
+
+.md-editor-surface li::marker {
+  color: var(--text-subtle);
+}
+
+/* Aufgabenlisten (GFM): Milkdown setzt data-item-type="task" und data-checked */
+.md-editor-surface li[data-item-type="task"] {
+  list-style: none;
+  padding-inline-start: 0.2em;
+}
+
+.md-editor-surface li[data-item-type="task"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -1.45em;
+  inset-block-start: 0.38em;
+  inline-size: 0.95em;
+  block-size: 0.95em;
+  border: 1px solid var(--line-toggle);
+  border-radius: 3px;
+  background: var(--field);
+}
+
+.md-editor-surface li[data-item-type="task"][data-checked="true"]::before {
+  background: var(--amber);
+  border-color: var(--amber);
+}
+
+.md-editor-surface li[data-item-type="task"][data-checked="true"] > p {
+  color: var(--text-subtle);
+  text-decoration: line-through;
+}
+
+.md-editor-surface blockquote {
+  margin-inline: 0;
+  padding: 0.2em 1em;
+  border-inline-start: 3px solid var(--amber);
+  background: var(--fill-subtle);
+  color: var(--text-muted);
+}
+
+.md-editor-surface code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9em;
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-xs);
+  background: var(--fill-hover);
+  color: var(--text-note);
+}
+
+.md-editor-surface pre {
+  padding: var(--space-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  overflow-x: auto;
+}
+
+.md-editor-surface pre code {
+  padding: 0;
+  background: none;
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.md-editor-surface hr {
+  border: none;
+  border-block-start: 1px solid var(--line-strong);
+  margin-block: 2em;
+}
+
+/* Tabellen (Regeln aus prosemirror-tables) */
+.md-editor-surface .tableWrapper {
+  overflow-x: auto;
+}
+
+.md-editor-surface table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  inline-size: 100%;
+  overflow: hidden;
+}
+
+.md-editor-surface td,
+.md-editor-surface th {
+  vertical-align: top;
+  box-sizing: border-box;
+  position: relative;
+  min-inline-size: 4em;
+  padding: 0.4em 0.7em;
+  border: 1px solid var(--line-strong);
+}
+
+.md-editor-surface th {
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-weight: 500;
+  text-align: start;
+}
+
+.md-editor-surface .column-resize-handle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: -2px;
+  inline-size: 4px;
+  z-index: 20;
+  background-color: var(--amber);
+  pointer-events: none;
+}
+
+.md-editor-surface .selectedCell::after {
+  z-index: 2;
+  position: absolute;
+  content: "";
+  inset: 0;
+  background: var(--accent-glow);
+  pointer-events: none;
+}
+
+/* Bilder: nur eingebettete data:-Bilder, sonst Platzhalter mit Alt-Text */
+.md-image {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--radius-sm);
+}
+
+.md-image-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2em 0.6em;
+  border: 1px dashed var(--line-toggle);
+  border-radius: var(--radius-xs);
+  color: var(--text-subtle);
+  font-size: 0.9em;
+}
+
+/* ---------- Quelltext-Modus ---------- */
+.md-source {
+  flex: 1 1 auto;
+  min-height: 0;
+  inline-size: 100%;
+  resize: none;
+  padding: var(--space-3) max(var(--space-2), calc((100% - 90ch) / 2));
+  border: none;
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--text-soft);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.md-source:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+
+/* ---------- Tabs und Dialoge ---------- */
+.reader-tab-kind {
+  flex: 0 0 auto;
+  padding: 0 0.35em;
+  border: 1px solid var(--accent-border-soft);
+  border-radius: var(--radius-xs);
+  color: var(--amber);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+}
+
+.md-link-dialog,
+.md-discard-dialog {
+  max-width: min(520px, calc(100vw - 2rem));
+}
+
+.md-link-dialog h2,
+.md-discard-dialog h2 {
+  font-size: 1.3rem;
+  font-weight: 400;
+  color: var(--amber);
+}

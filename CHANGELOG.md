@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.0
+- **Markdown-Dateien (`.md`, `.markdown`) öffnen und bearbeiten:** eigener Tab-Typ im Reader mit WYSIWYG-Editor (Milkdown/ProseMirror). Überschriften, Listen, Aufgaben, Tabellen, Zitate, Code und Links erscheinen gerendert, ohne sichtbare `#` oder `**`
+- Werkzeugleiste für Absatzformate, Fett/Kursiv/Durchgestrichen/Code, Link, Listen, Aufgaben, Zitat, Code-Block, Tabelle, Trennlinie und Rückgängig; Umschalter **Quelltext** für die rohe Datei
+- Speichern mit `Strg+S`, Speichern unter mit `Strg+Umschalt+S`. Unveränderte Blöcke bleiben byte-genau erhalten (Frontmatter, Listenzeichen, Zeilenenden, BOM), nur bearbeitete Stellen werden neu geschrieben
+- Schutz vor Datenverlust: Rückfrage beim Schließen ungespeicherter Markdown-Tabs, beim Schließen des Fensters und (Web) beim Verlassen der Seite
+- Sicher wie der Rest der App: eingefügtes HTML läuft durch den Sanitizer, entfernte Bilder werden nicht geladen (Platzhalter mit Alt-Text), Links öffnen nur per `Strg+Klick` und nur für `https`, `http` und `mailto`
+- Desktop: Dateizuordnung für `.md`/`.markdown`, Öffnen-Dialog für PDF und Markdown, Rust-Befehle `read_allowed_document`, `pick_open_documents`, `save_text_as`, `save_text_overwrite` (UTF-8, höchstens 2 MB, nur über die Pfad-Allowlist)
+- Temporäre Dateien beim atomaren Speichern tragen jetzt den vollen Dateinamen und einen Zähler (zuvor konnten `x.pdf` und `x.md` kollidieren)
+
 ## v1.2.1
 - Desktop-Releases jetzt auch für **Linux** (AppImage und `.deb`) und **macOS** (DMG für Apple Silicon und Intel, unsigniert und ohne Notarisierung)
 - Release-Workflow in Plattform-Jobs aufgeteilt (Windows NSIS/MSI, Linux, macOS) mit gemeinsamem Draft-Release, `latest.json` und `SHA256SUMS.txt`

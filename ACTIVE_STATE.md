@@ -1,15 +1,16 @@
 # ACTIVE_STATE
 
-**Last Updated:** 2026-12-10 16:15
+**Last Updated:** 2026-12-10 16:40
 **Active Agent:** Claude Code
-**Current Goal:** Markdown-Add-on (WYSIWYG-Tabs neben PDF) auf Branch `feat/markdown-tabs` bauen, Ziel v1.3.0. Plan: `docs/PLAN_MARKDOWN.md`.
+**Current Goal:** Markdown-Add-on v1.3.0 ist auf Branch `feat/markdown-tabs` fertig und geprüft (verify:all, cargo test/clippy grün), aber noch nicht committet. Plan: `docs/PLAN_MARKDOWN.md`.
 
 ## Next Steps
-1. Phase 0: Spike mit Milkdown unter der Produktions-CSP und Trusted Types. Scheitert er, Samuel fragen (Rückfall CodeMirror 6).
-2. Phase 1: Reader auf Dokumenttyp-Adapter umbauen (`src/documents/`), PDF-Verhalten bleibt gleich.
-3. Phase 2–4: `.md` öffnen und speichern (Web und Rust), Markdown-Adapter, Tests, Doku.
+1. Samuel: `npx tauri dev` starten, eine echte `.md` per Doppelklick/Öffnen laden, bearbeiten, `Strg+S`, Diff prüfen (nur Desktop-Pfad ist noch nicht von Hand getestet).
+2. Nach OK: committen, Branch pushen, PR gegen `master`; Release v1.3.0 nach `docs/RUNBOOK_RELEASE.md`.
 
 ## Blockers / Gotchas
-- Office-App ist bewusst ein eigenes Projekt (`C:\dev\projekte\Seelig-Office`, ruht), siehe `docs/ENTSCHEIDUNGEN.md` Abschnitt 11.
-- Offen aus der Doku-Runde: LICENSE (MIT) bestätigen, Web-Deployment reproduzierbar machen (`docs/BEKANNTE_LUECKEN.md`).
+- Milkdown erst im eingehängten DOM erzeugen (`container` an `createMarkdownDocument`), sonst hängt `Editor.create()`; Rückrufe während des Aufbaus ignorieren (`editor` noch null).
+- Browser-Test im Pane: bei gleichem Hash lädt `navigate` nicht neu, Query (`?r=n`) anhängen, sonst läuft das alte Bundle.
+- Bekannte Grenzen (in ARCHITEKTUR.md): Suche/Druck nur für PDF, ausgerichtete Tabellenspalten linksbündig, CSP-Meldungen beim Einfügen von HTML mit Inline-Attributen, Safari fügt nur Klartext ein.
+- Office-App ist ein eigenes Projekt (`C:\dev\projekte\Seelig-Office`, ruht), siehe `docs/ENTSCHEIDUNGEN.md` Abschnitt 11.
 - Release-Filter mit `ConvertFrom-Json` nie für Löschbefehle nutzen (Löschvorfall 03.12.2026).

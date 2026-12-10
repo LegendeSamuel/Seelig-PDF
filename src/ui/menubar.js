@@ -314,6 +314,7 @@ export function wireAppMenubar({
 
   function syncState({
     hasActivePdf = false,
+    hasActiveDocument = hasActivePdf,
     isReaderRoute = false,
     viewMode = 'single',
     readingMode = 'original',
@@ -321,6 +322,8 @@ export function wireAppMenubar({
     splitActive = false,
     fullscreen = false
   } = {}) {
+    // Speichern und Schließen gelten für jedes Dokument, der Rest nur für PDF.
+    const anyDocActions = new Set(['file-save', 'file-save-as', 'file-close-tab']);
     const docActions = new Set([
       'file-save',
       'file-save-as',
@@ -334,7 +337,7 @@ export function wireAppMenubar({
     menubar.querySelectorAll('[data-menu-action]').forEach((btn) => {
       const action = btn.dataset.menuAction;
       if (docActions.has(action)) {
-        const disabled = !hasActivePdf;
+        const disabled = anyDocActions.has(action) ? !hasActiveDocument : !hasActivePdf;
         btn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
         if (disabled) btn.setAttribute('aria-disabled', 'true');
         else btn.removeAttribute('aria-disabled');

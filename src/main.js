@@ -2,6 +2,7 @@ import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/reader.css';
+import './styles/markdown.css';
 
 import { BRAND, applyBrandChrome } from './brand.js';
 import { clear, el, svgIcon } from './ui/dom.js';
@@ -9,7 +10,7 @@ import { wireDialogHelpers } from './ui/dialogs.js';
 import { wireUpdaterDialog } from './ui/updater-dialog.js';
 import { createCloseTabsDialog, createSettingsDialog } from './ui/settings-dialog.js';
 import { wireAppMenubar } from './ui/menubar.js';
-import { announcePolite } from './ui/announcer.js';
+import { announceAlert, announcePolite } from './ui/announcer.js';
 import { CATEGORIES, TOOLS, getToolById } from './tools/registry.js';
 import { getWorkerPolicy } from './security/trusted-types.js';
 import { renderPdfPageToCanvas } from './engine/pdf-render.js';
@@ -333,7 +334,11 @@ async function renderReaderView() {
     const batch = [...pendingReaderFiles];
     pendingReaderFiles = [];
     for (const f of batch) {
-      await view.openPdfInReader(f);
+      try {
+        await view.openDocumentInReader(f);
+      } catch (err) {
+        announceAlert(err instanceof Error ? err.message : 'Datei konnte nicht geöffnet werden.');
+      }
     }
   }
 
@@ -430,7 +435,7 @@ async function init() {
   });
 
   readerTabStore.subscribe((state) => {
-    syncOpenTabCount(state.tabs.length);
+    syncOpenTabCount(state.tabs.length, state.tabs.filter((t) => t.dirty).length);
   });
 
   if (footerSecurityBtn && aboutDialog) {
@@ -526,6 +531,11 @@ async function init() {
       }
     });
   }
+
+  // Web: Warnung des Browsers beim Verlassen, solange ein Markdown-Tab ungespeichert ist.
+  window.addEventListener('beforeunload', (e) => {
+    if (readerTabStore.state.tabs.some((t) => t.dirty)) e.preventDefault();
+  });
 
   window.addEventListener('hashchange', route);
   window.addEventListener('seelig:request-close', () => closeTabsDialog.handleCloseRequest());
@@ -638,7 +648,7 @@ async function init() {
 
   // Desktop launch arguments & Single-Instance explorer double-click handling
   if (isDesktopApp()) {
-    syncOpenTabCount(readerTabStore.state.tabs.length);
+    syncOpenTabCount(readerTabStore.state.tabs.length, readerTabStore.state.tabs.filter((t) => t.dirty).length);
     await subscribeCloseRequested(() => closeTabsDialog.handleCloseRequest()).catch(() => {});
     const launchFiles = await consumeLaunchFiles().catch(() => []);
     if (launchFiles.length > 0) {
@@ -648,7 +658,11 @@ async function init() {
     await subscribeExternalFileOpen(async (files) => {
       if (window.location.hash === '#/reader' && activeReaderView) {
         for (const f of files) {
-          await activeReaderView.openPdfInReader(f);
+          try {
+            await activeReaderView.openDocumentInReader(f);
+          } catch (err) {
+            announceAlert(err instanceof Error ? err.message : 'Datei konnte nicht geöffnet werden.');
+          }
         }
       } else {
         pendingReaderFiles.push(...files);

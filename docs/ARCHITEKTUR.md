@@ -1,6 +1,6 @@
 # Architektur — Seelig PDF
 
-Stand: 04.12.2026 · Aufbau von Web-App und Desktop-Schale. Zahlen gemessen am Stand v1.2.1.
+Stand: 10.12.2026 · Aufbau von Web-App und Desktop-Schale. Zeilenzahlen gemessen am Stand v1.2.1, Markdown-Teil ab v1.3.0.
 
 ## Überblick
 
@@ -8,6 +8,8 @@ Stand: 04.12.2026 · Aufbau von Web-App und Desktop-Schale. Zahlen gemessen am S
 Browser / Tauri-WebView
  ├─ src/main.js ........ Routing, Menü, globale Kürzel, Dialoge
  ├─ src/reader ......... Tabs, Viewport (pdf.js → <canvas>), Suche, Druckdialog
+ ├─ src/documents ...... Dokumenttypen: kinds.js (PDF/Markdown erkennen, prüfen),
+ │    └─ markdown/       Milkdown-Editor, Toolbar, Quelltext-Modus (eigener Lazy-Chunk)
  ├─ src/tools .......... 33 Werkzeuge (UI)
  ├─ src/engine ......... pdf.js-Rendering + pdf-lib-Operationen
  │    └─ src/workers/pdf.worker.js  (alle pdf-lib-Operationen, 60 s Timeout)
@@ -44,11 +46,21 @@ Routen: `#/` (Hub), `#/reader`, `#/tool/<id>`.
   - Geometrie (`computePrintPlacement`, `computePdfLibDrawParams`) ist reines JS ohne DOM und wird von UI und Worker geteilt.
 - Einstellungen und Lesepositionen liegen im `localStorage` (`seelig-pdf-reader-prefs`, `seelig-pdf-print-prefs`, `seelig-pdf-reading-positions`).
 
+## Markdown-Tabs (ab v1.3.0)
+
+- Jeder Tab hat ein `kind` (`pdf` oder `markdown`, `src/reader/tab-store.js`). Die Erkennung läuft über die Dateiendung (`src/documents/kinds.js`), Markdown wird mit `validateTextBytes` geprüft (UTF-8, höchstens 2 MB, keine NUL-Bytes, keine Programmdateien).
+- `markdown-workspace.js` hält pro Tab einen Editor (der Rückgängig-Verlauf bleibt beim Tab-Wechsel erhalten) und lädt den Editor-Code erst beim ersten Markdown-Tab (`markdown-document-*.js`, rund 150 kB gzip).
+- `milkdown-editor.js`: Milkdown 7 (ProseMirror + remark) mit `preserveSourceCtx`. Unveränderte Blöcke werden aus dem Originaltext übernommen, nur bearbeitete neu geschrieben (Stil `-`, `*`, `**`). `source-format.js` trennt BOM, Frontmatter und Zeilenenden vorher ab und setzt sie beim Speichern wieder davor.
+- Einfügen und Ablegen: Milkdown/ProseMirror würde HTML über eine eigene Trusted-Types-Policy parsen (von der CSP blockiert). Deshalb fängt `handleDOMEvents.paste/drop` das ab: HTML geht durch `Document.parseHTML()` (Sanitizer API), sonst wird `text/plain` als Markdown geparst.
+- Bilder: nur eingebettete `data:image/png|jpeg|gif|webp` werden angezeigt, alles andere als Platzhalter (keine externen Requests). Links öffnen nur mit `Strg+Klick` über `opener`.
+- Speichern: `saveTextFile` in `bridge.js`. Web über File System Access (`showSaveFilePicker`, Datei-Handle bleibt am Tab) oder Download, Desktop über `save_text_as`/`save_text_overwrite`.
+- Bekannte Grenzen: Suche (`Strg+F`) und Druck gelten nur für PDF-Tabs; ausgerichtete Tabellenspalten werden linksbündig angezeigt (das Ausrichtungs-Attribut wäre ein Inline-Style); beim Einfügen von HTML mit Inline-Attributen meldet die CSP einzelne blockierte `style`/`on*`-Attribute (ausgeführt wird nichts); Safari kennt `Document.parseHTML()` nicht und fügt nur Klartext ein.
+
 ## Desktop-Schale (`src-tauri/`, 2 Rust-Dateien, 469 Zeilen)
 
 - Tauri v2, Identifier `eu.seeligdesigns.pdf`, Fenster 1320×860 (min. 720×540), Ziele NSIS/MSI (Windows), AppImage/deb (Linux), DMG (macOS).
-- `lib.rs`: Befehle `pick_open_pdfs`, `read_allowed_pdf`, `save_pdf_as`, `save_pdf_overwrite`, `consume_launch_files`, `set_open_tab_count`, `confirm_close_window`. Dateizugriff nur über die Session-Allowlist (`AppPathState`).
-- Close-Guard: `CloseRequested` wird abgefangen, wenn mehr als ein Tab offen ist; das Frontend fragt nach (`seelig://close-requested`).
+- `lib.rs`: Befehle `pick_open_documents`, `read_allowed_document` (PDF und Markdown), `save_pdf_as`, `save_pdf_overwrite`, `save_text_as`, `save_text_overwrite` (nur `.md`, UTF-8, höchstens 2 MB), `consume_launch_files`, `set_open_tab_count`, `confirm_close_window`. Dateizugriff nur über die Session-Allowlist (`AppPathState`), erlaubte Endungen `pdf`, `md`, `markdown`.
+- Close-Guard: `CloseRequested` wird abgefangen, wenn mehr als ein Tab offen ist oder ein Markdown-Tab ungespeicherte Änderungen hat; das Frontend fragt nach (`seelig://close-requested`).
 - Windows: `AreBrowserAcceleratorKeysEnabled` wird abgeschaltet, damit `Strg+P` & Co. in der App ankommen.
 - Updater-Plugin wird nur registriert, wenn in der Konfiguration ein `pubkey` steht.
 - Capabilities (`capabilities/default.json`): `core:default`, `opener:allow-open-url`, `updater:default`. Kein Dateisystem, keine Shell.
@@ -65,13 +77,13 @@ Ausführlich in [`../SECURITY.md`](../SECURITY.md). Kern:
 
 ## Abhängigkeiten
 
-`pdfjs-dist 6.5.438`, `@cantoo/pdf-lib 2.11.1`, `fflate 0.8.3`, `uqr 0.1.3`, `@fontsource/lexend 5.3.0`, Tauri-API/Opener/Updater. Build und Test: Vite 8.3.8, Vitest 5.1.1, Playwright 1.65.1, Tauri CLI 2.12.6. Lizenzen: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+`pdfjs-dist 6.5.438`, `@cantoo/pdf-lib 2.11.1`, `@milkdown/kit 7.25.0` (ProseMirror, remark), `fflate 0.8.3`, `uqr 0.1.3`, `@fontsource/lexend 5.3.0`, Tauri-API/Opener/Updater. Build und Test: Vite 8.3.8, Vitest 5.1.1, Playwright 1.65.1, Tauri CLI 2.12.6. Lizenzen: [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
 
 ## Tests und CI
 
-- Unit (Vitest): 23 Tests in `tests/unit/` (Stand 04.12.2026, gemessen).
-- E2E (Playwright, inklusive Red-Team): 10 Tests in `tests/e2e/` (Stand v1.2.0).
-- Rust: 6 Tests in `lib.rs`, Clippy mit `-D warnings` (Stand v1.2.0).
+- Unit (Vitest): 36 Tests in `tests/unit/`, davon Markdown-Round-Trip mit echten Repo-Dateien (Stand v1.3.0, gemessen).
+- E2E (Playwright, inklusive Red-Team): 11 Tests in `tests/e2e/`, davon `markdown.spec.js` (Stand v1.3.0).
+- Rust: 12 Tests in `lib.rs`, Clippy mit `-D warnings` (Stand v1.3.0).
 - **CI** (`.github/workflows/ci.yml`): Matrix Ubuntu 22.04, Windows, macOS. Je `npm run verify:all`, Cargo-Tests, Clippy; Linux baut AppImage/deb, macOS baut DMG ohne Signatur.
 - **Release** (`.github/workflows/release.yml`): siehe [RUNBOOK_RELEASE.md](RUNBOOK_RELEASE.md).
 
