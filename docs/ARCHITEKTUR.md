@@ -55,7 +55,8 @@ Routen: `#/` (Hub), `#/reader`, `#/tool/<id>`.
 - Bilder: nur eingebettete `data:image/png|jpeg|gif|webp` werden angezeigt, alles andere als Platzhalter (keine externen Requests). Links öffnen nur mit `Strg+Klick` über `opener`.
 - Speichern: `saveTextFile` in `bridge.js`. Web über File System Access (`showSaveFilePicker`, Datei-Handle bleibt am Tab) oder Download, Desktop über `save_text_as`/`save_text_overwrite`.
 - Seitenbreite (ab v1.4.0): `page-width.js` speichert `markdownPageWidth` in den Reader-Einstellungen; der Workspace trägt `data-page-width`, `markdown.css` setzt daraus `--md-page-width` für Editor und Quelltext.
-- Tabellen (ab v1.4.0): `table-editing.js` ergänzt Zeilen-/Spaltenbefehle, Enter/Tab-Verhalten (`handleKeyDown` vor der Milkdown-Keymap) und ersetzt die Zellen-Schemas so, dass die Ausrichtung als Klasse `md-align-*` statt als Inline-Style gerendert wird.
+- Tabellen (ab v1.4.0): `table-editing.js` ergänzt Zeilen-/Spaltenbefehle, Enter/Tab-Verhalten, Verlassen der Tabelle per Pfeiltaste (`leaveTable`, legt bei Bedarf einen Absatz an) (`handleKeyDown` vor der Milkdown-Keymap) und ersetzt die Zellen-Schemas so, dass die Ausrichtung als Klasse `md-align-*` statt als Inline-Style gerendert wird.
+- Kopieren (ab v1.4.0): `clipboard-text.js` ist ProseMirrors `clipboardTextSerializer` und schreibt als `text/plain` Markdown (Milkdown-Serializer) statt des sichtbaren Texts; `text/html` erzeugt ProseMirror wie bisher. Sonderfälle: Auswahl im Codeblock oder nur Inline-Code → reiner Code; Auswahl in einem Textblock → nur Zeichenformate; Zellauswahl → Tabelle (erste Zeile wird Kopfzeile). Das kopierte Markdown nutzt die feste Schreibweise (`-`, `*`, `**`), ist also inhaltlich, nicht zwingend zeichengleich zur Datei.
 - Datei-Icons (ab v1.4.0): `scripts/generate-icons.mjs` erzeugt `src-tauri/icons/pdf-file.ico` und `md-file.ico`; `src-tauri/windows/installer-hooks.nsh` setzt sie nach `APP_ASSOCIATE` als `DefaultIcon`. Nur NSIS; MSI, macOS und Linux zeigen weiter das App-Icon.
 - Bekannte Grenzen: Suche (`Strg+F`) und Druck gelten nur für PDF-Tabs; beim Einfügen von HTML mit Inline-Attributen meldet die CSP einzelne blockierte `style`/`on*`-Attribute (ausgeführt wird nichts); Safari kennt `Document.parseHTML()` nicht und fügt nur Klartext ein.
 
@@ -84,7 +85,7 @@ Ausführlich in [`../SECURITY.md`](../SECURITY.md). Kern:
 
 ## Tests und CI
 
-- Unit (Vitest): 40 Tests in `tests/unit/`, davon Markdown-Round-Trip mit echten Repo-Dateien und Tabellenbefehle (Stand v1.4.0, gemessen).
+- Unit (Vitest): 49 Tests in `tests/unit/`, davon Markdown-Round-Trip mit echten Repo-Dateien und Tabellenbefehle (Stand v1.4.0, gemessen).
 - E2E (Playwright, inklusive Red-Team): 11 Tests in `tests/e2e/`, davon `markdown.spec.js` (Stand v1.3.0).
 - Rust: 12 Tests in `lib.rs`, Clippy mit `-D warnings` (Stand v1.3.0).
 - **CI** (`.github/workflows/ci.yml`): Matrix Ubuntu 22.04, Windows, macOS. Je `npm run verify:all`, Cargo-Tests, Clippy; Linux baut AppImage/deb, macOS baut DMG ohne Signatur.

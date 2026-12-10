@@ -13,7 +13,8 @@ import {
   preserveSourceCtx,
   remarkStringifyOptionsCtx,
   rootCtx,
-  schemaCtx
+  schemaCtx,
+  serializerCtx
 } from '@milkdown/kit/core';
 import {
   commonmark,
@@ -41,6 +42,7 @@ import { listener, listenerCtx } from '@milkdown/kit/plugin/listener';
 import { DOMParser as ProseDOMParser, Slice } from '@milkdown/kit/prose/model';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import { $view, callCommand, getMarkdown, replaceAll } from '@milkdown/kit/utils';
+import { sliceToClipboardText } from './clipboard-text.js';
 import {
   alignedTableCellSchema,
   alignedTableHeaderSchema,
@@ -159,6 +161,9 @@ export async function createMilkdownEditor({ root, markdown, onChange = () => {}
         attributes: { class: 'md-editor-surface', spellcheck: 'true', lang: 'de' },
         // Direkte View-Props haben Vorrang vor der Milkdown-Keymap (Enter würde die Tabelle verlassen).
         handleKeyDown: (view, event) => handleTableKeyDown(ctx, view, event),
+        // Klartext der Zwischenablage als Markdown (VS Code bekommt #, **, Code-Zäune, Tabellen);
+        // text/html bleibt die formatierte Fassung für Word, Docs und Co.
+        clipboardTextSerializer: (slice, view) => sliceToClipboardText(slice, view, ctx.get(serializerCtx)),
         handleDOMEvents: {
           paste: (view, event) => {
             event.preventDefault();

@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-10 21:00
 **Active Agent:** Claude Code
-**Current Goal:** Release v1.4.0: Seitenbreite im Markdown-Viewer, bessere Tabellenbearbeitung, eigenes MD-Datei-Icon (NSIS). Branch `feat/md-width-tables` → PR → Tag `v1.4.0`.
+**Current Goal:** Release v1.4.0: Seitenbreite im Markdown-Viewer, bessere Tabellenbearbeitung (inkl. Verlassen per Pfeiltaste), Kopieren als Markdown + HTML, eigenes MD-Datei-Icon (NSIS). Branch `feat/md-width-tables` → PR → Tag `v1.4.0`.
 
 ## Next Steps
 1. Nach grüner CI: PR mergen, `v1.4.0` taggen und pushen, Draft-Release prüfen und veröffentlichen (`docs/RUNBOOK_RELEASE.md`).

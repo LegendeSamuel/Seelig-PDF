@@ -208,6 +208,11 @@ img.ProseMirror-separator {
   margin-block: 0;
 }
 
+/* Absätze auf oberster Ebene behalten den Blockabstand (die Regel oben würde ihn sonst aufheben) */
+.md-editor-surface > * + p {
+  margin-block-start: 0.9em;
+}
+
 .md-editor-surface strong {
   font-weight: 600;
   color: var(--text);

@@ -4,7 +4,10 @@
 - **Seitenbreite im Markdown-Viewer einstellbar:** Schmal, Normal, Breit oder volle Fensterbreite, direkt in der Werkzeugleiste. Die Wahl gilt für alle Markdown-Tabs und bleibt gespeichert; die Quelltext-Ansicht folgt derselben Breite
 - **Tabellen bequemer bearbeiten:** Steht der Cursor in einer Tabelle, erscheint die Gruppe „Tabelle“ mit Zeile/Spalte einfügen und löschen, Spaltenausrichtung (links, zentriert, rechts) und Tabelle löschen. Kopfzeile und letzte Datenzeile bleiben geschützt
 - `Enter` springt in einer Tabelle in die Zelle darunter und legt am Ende eine neue Zeile an, `Tab` in der letzten Zelle hängt eine Zeile an, `Strg+Enter` verlässt die Tabelle
+- **Aus der Tabelle heraus per Pfeiltaste:** Pfeil runter in der letzten Zeile (oder Pfeil rechts am Ende der letzten Zelle) springt unter die Tabelle, Pfeil hoch/links am Anfang darüber. Steht dort noch kein Absatz, etwa weil die Tabelle am Dokumentende steht, wird einer angelegt. Ein zweites `Enter` in einer leeren letzten Zeile entfernt sie und macht unter der Tabelle weiter
+- Absätze im Markdown-Editor haben wieder Abstand zum vorherigen Block (zuvor klebten sie direkt aneinander)
 - Ausgerichtete Tabellenspalten werden jetzt auch im Editor ausgerichtet angezeigt (über CSS-Klassen statt Inline-Style, CSP bleibt unverändert); neu eingefügte Spalten bleiben im Markdown ohne erzwungene Ausrichtung (`---`)
+- **Kopieren ohne Formatbruch:** Kopieren aus der gerenderten Markdown-Ansicht legt jetzt zwei Fassungen ab: Markdown als Klartext (VS Code, Terminal, GitHub-Textfelder bekommen `#`, `**`, Code-Zäune und Tabellen) und formatiertes HTML (Word, Outlook, Google Docs, Notion). Das Ziel wählt automatisch die passende. Aus einem Codeblock oder Inline-Code kommt nur der reine Code, innerhalb eines Absatzes nur die Zeichenformate ohne `#` oder `-`, eine Zellauswahl wird zur Markdown-Tabelle
 - **Eigenes Datei-Icon für Markdown** (blau mit „MD“) im Windows-Installer (NSIS); PDF-Dateien behalten ihr orangefarbenes Icon. Die Icons werden per Installer-Hook gesetzt und mit `node scripts/generate-icons.mjs --only=file-icons` erzeugt
 
 ## v1.3.0
