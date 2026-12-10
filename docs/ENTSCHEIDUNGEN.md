@@ -57,3 +57,9 @@ Stand: 04.12.2026 · Warum etwas so gelöst ist. Format: Kontext · Entscheidung
 
 - **Entscheidung:** `checkout@v5`, `setup-node@v5`, `upload-artifact@v6`, `download-artifact@v7`.
 - **Folgen:** `download-artifact@v6` wirkt wie Node 24, läuft aber noch auf Node 20 — nicht zurückdrehen.
+
+## 11. Markdown in Seelig PDF, Office-App als eigenes Projekt
+
+- **Kontext (10.12.2026):** Samuel möchte `.md`-Dateien gerendert öffnen und bearbeiten. Die größere Idee ist eine All-in-One-Office-App mit Text, Tabelle und Präsentation in Tabs.
+- **Entscheidung:** Markdown wird als zweiter Dokumenttyp im Reader eingebaut (WYSIWYG mit Milkdown, Plan in [PLAN_MARKDOWN.md](PLAN_MARKDOWN.md)). Die Office-App wird ein eigenes Repo (`LegendeSamuel/Seelig-Office`, ruht bis zur Wiedervorlage).
+- **Folgen:** Tabellen- und Präsentations-Engines (mehrere MB, ungeprüftes CSP-Verhalten) kommen nicht in Seelig PDF. Der Dokumenttyp-Adapter (`src/documents/`) ist so gebaut, dass die Office-App PDF- und Markdown-Modul später übernehmen kann.
