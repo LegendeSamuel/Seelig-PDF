@@ -2,6 +2,7 @@
 // Tab-Wechsel erhalten), immer nur einer sichtbar. Der Editor-Code wird erst beim ersten
 // Markdown-Tab nachgeladen.
 import { el } from '../../ui/dom.js';
+import { loadPageWidth, savePageWidth } from './page-width.js';
 
 /**
  * @param {{
@@ -10,9 +11,19 @@ import { el } from '../../ui/dom.js';
  * }} options
  */
 export function createMarkdownWorkspace({ onDirtyChange, onOpenLink }) {
-  const element = el('div', { className: 'md-workspace', hidden: true });
+  let pageWidth = loadPageWidth();
+  const element = el('div', { className: 'md-workspace', hidden: true, dataset: { pageWidth } });
   const docs = new Map(); // tabId -> Promise<MarkdownDocument>
   let visibleTabId = null;
+
+  /** Gilt für alle Markdown-Tabs und wird in den Reader-Einstellungen gemerkt. */
+  function setPageWidth(width) {
+    pageWidth = savePageWidth(width);
+    element.dataset.pageWidth = pageWidth;
+    for (const pending of docs.values()) {
+      pending.then((doc) => doc.setPageWidth(pageWidth)).catch(() => {});
+    }
+  }
 
   function ensureDocument(tab) {
     if (docs.has(tab.id)) return docs.get(tab.id);
@@ -21,6 +32,8 @@ export function createMarkdownWorkspace({ onDirtyChange, onOpenLink }) {
         name: tab.name,
         text: tab.text ?? '',
         container: element,
+        pageWidth,
+        onPageWidthChange: setPageWidth,
         onDirtyChange: (dirty) => onDirtyChange(tab.id, dirty),
         onOpenLink
       })

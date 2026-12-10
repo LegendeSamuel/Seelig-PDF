@@ -13,7 +13,8 @@ import {
   preserveSourceCtx,
   remarkStringifyOptionsCtx,
   rootCtx,
-  schemaCtx
+  schemaCtx,
+  serializerCtx
 } from '@milkdown/kit/core';
 import {
   commonmark,
@@ -41,6 +42,14 @@ import { listener, listenerCtx } from '@milkdown/kit/plugin/listener';
 import { DOMParser as ProseDOMParser, Slice } from '@milkdown/kit/prose/model';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import { $view, callCommand, getMarkdown, replaceAll } from '@milkdown/kit/utils';
+import { sliceToClipboardText } from './clipboard-text.js';
+import {
+  alignedTableCellSchema,
+  alignedTableHeaderSchema,
+  getTableInfo,
+  handleTableKeyDown,
+  runTableAction
+} from './table-editing.js';
 
 const SAFE_LINK_RE = /^(https?:|mailto:)/i;
 const DATA_IMAGE_RE = /^data:image\/(png|jpe?g|gif|webp);base64,/i;
@@ -150,6 +159,11 @@ export async function createMilkdownEditor({ root, markdown, onChange = () => {}
       ctx.update(editorViewOptionsCtx, (prev) => ({
         ...prev,
         attributes: { class: 'md-editor-surface', spellcheck: 'true', lang: 'de' },
+        // Direkte View-Props haben Vorrang vor der Milkdown-Keymap (Enter würde die Tabelle verlassen).
+        handleKeyDown: (view, event) => handleTableKeyDown(ctx, view, event),
+        // Klartext der Zwischenablage als Markdown (VS Code bekommt #, **, Code-Zäune, Tabellen);
+        // text/html bleibt die formatierte Fassung für Word, Docs und Co.
+        clipboardTextSerializer: (slice, view) => sliceToClipboardText(slice, view, ctx.get(serializerCtx)),
         handleDOMEvents: {
           paste: (view, event) => {
             event.preventDefault();
@@ -188,6 +202,8 @@ export async function createMilkdownEditor({ root, markdown, onChange = () => {}
     .use(gfm)
     .use(history)
     .use(listener)
+    .use(alignedTableCellSchema)
+    .use(alignedTableHeaderSchema)
     .use(safeImageView)
     .create();
 
@@ -231,6 +247,19 @@ export async function createMilkdownEditor({ root, markdown, onChange = () => {}
         return state.doc.rangeHasMark(from, to, type);
       });
     },
+    /** Tabellenbefehl (siehe table-editing.js); false außerhalb einer Tabelle oder wenn nicht erlaubt. */
+    runTable(name) {
+      return editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const ok = runTableAction(ctx, view, name);
+        view.focus();
+        return ok;
+      });
+    },
+    /** Lage der Auswahl in einer Tabelle oder null. */
+    tableInfo: () => editor.action((ctx) => getTableInfo(ctx.get(editorViewCtx).state)),
+    /** ProseMirror-View (für Tests und eng verwandte Module). */
+    getView: () => editor.action((ctx) => ctx.get(editorViewCtx)),
     hasSelection: () => editor.action((ctx) => !ctx.get(editorViewCtx).state.selection.empty),
     focus: () => editor.action((ctx) => ctx.get(editorViewCtx).focus()),
     destroy: () => editor.destroy()
