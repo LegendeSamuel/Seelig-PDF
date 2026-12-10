@@ -4,6 +4,7 @@ import { el } from '../../ui/dom.js';
 import { wireRovingFocusFallback } from '../../ui/roving-focus.js';
 import { createMilkdownEditor } from './milkdown-editor.js';
 import { composeMarkdownSource, endsWithNewline, normalizeLineEndings, splitMarkdownSource } from './source-format.js';
+import { DEFAULT_PAGE_WIDTH, PAGE_WIDTHS } from './page-width.js';
 
 const BOM = '﻿';
 
@@ -51,6 +52,20 @@ const TOOLBAR_GROUPS = [
       { cmd: 'redo', text: '↷', label: 'Wiederholen (Strg+Y)' }
     ]
   }
+];
+
+/** Nur sichtbar, solange der Cursor in einer Tabelle steht. */
+const TABLE_ITEMS = [
+  { cmd: 'rowAbove', text: '↥ Zeile', label: 'Zeile darüber einfügen' },
+  { cmd: 'rowBelow', text: '↧ Zeile', label: 'Zeile darunter einfügen (Enter in der letzten Zeile)' },
+  { cmd: 'colLeft', text: '↤ Spalte', label: 'Spalte links einfügen' },
+  { cmd: 'colRight', text: '↦ Spalte', label: 'Spalte rechts einfügen' },
+  { cmd: 'deleteRow', text: '− Zeile', label: 'Zeile löschen (die Kopfzeile bleibt)', guard: 'canDeleteRow' },
+  { cmd: 'deleteCol', text: '− Spalte', label: 'Spalte löschen', guard: 'canDeleteCol' },
+  { cmd: 'alignLeft', text: 'Links', label: 'Spalte linksbündig', align: 'left' },
+  { cmd: 'alignCenter', text: 'Mitte', label: 'Spalte zentriert', align: 'center' },
+  { cmd: 'alignRight', text: 'Rechts', label: 'Spalte rechtsbündig', align: 'right' },
+  { cmd: 'deleteTable', text: 'Tabelle löschen', label: 'Ganze Tabelle löschen' }
 ];
 
 function createLinkDialog() {
@@ -125,11 +140,22 @@ function createLinkDialog() {
  * @param {{
  *   name: string,
  *   text: string,
+ *   container?: HTMLElement | null,
+ *   pageWidth?: string,
+ *   onPageWidthChange?: (width: string) => void,
  *   onDirtyChange?: (dirty: boolean) => void,
  *   onOpenLink?: (href: string) => void
  * }} options
  */
-export async function createMarkdownDocument({ name, text, container = null, onDirtyChange = () => {}, onOpenLink = () => {} }) {
+export async function createMarkdownDocument({
+  name,
+  text,
+  container = null,
+  pageWidth = DEFAULT_PAGE_WIDTH,
+  onPageWidthChange = () => {},
+  onDirtyChange = () => {},
+  onOpenLink = () => {}
+}) {
   let savedText = String(text ?? '');
   let parts = splitMarkdownSource(savedText);
   let trailingNewline = endsWithNewline(savedText);
@@ -182,13 +208,63 @@ export async function createMarkdownDocument({ name, text, container = null, onD
     'Quelltext'
   );
 
+  // Tabelle: kontextabhängige Gruppe. Ausrichtung ist ein Satz sich ausschließender Umschalter.
+  const tableButtons = TABLE_ITEMS.map((item) => {
+    const btn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'tb-btn',
+        title: item.label,
+        'aria-label': item.label,
+        'aria-pressed': item.align ? 'false' : null,
+        onClick: () => runTableCommand(item)
+      },
+      item.text
+    );
+    return { btn, item };
+  });
+  const tableSeparator = el('span', { className: 'reader-separator', role: 'separator', 'aria-orientation': 'vertical', hidden: true });
+  const tableGroup = el(
+    'div',
+    { className: 'reader-tool-group md-table-group', role: 'group', 'aria-label': 'Tabelle', hidden: true },
+    ...tableButtons.map((t) => t.btn)
+  );
+
+  // Seitenbreite: sich gegenseitig ausschließende Umschalter (genau einer aria-pressed="true").
+  // Bleibt auch im Quelltext-Modus bedienbar, weil sie nur die Ansicht betrifft.
+  const widthButtons = PAGE_WIDTHS.map((w) =>
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'tb-btn md-tb-width',
+        title: w.title,
+        'aria-pressed': String(w.id === pageWidth),
+        dataset: { width: w.id },
+        onClick: () => onPageWidthChange(w.id)
+      },
+      w.text
+    )
+  );
+  function syncPageWidth(width) {
+    for (const btn of widthButtons) btn.setAttribute('aria-pressed', String(btn.dataset.width === width));
+  }
+
   const separator = () => el('span', { className: 'reader-separator', role: 'separator', 'aria-orientation': 'vertical' });
   const toolbarItems = [];
   groups.forEach((g, i) => {
     if (i > 0) toolbarItems.push(separator());
     toolbarItems.push(g);
   });
-  toolbarItems.push(separator(), el('div', { className: 'reader-tool-group', role: 'group', 'aria-label': 'Ansicht' }, sourceToggle));
+  toolbarItems.push(
+    tableSeparator,
+    tableGroup,
+    separator(),
+    el('div', { className: 'reader-tool-group', role: 'group', 'aria-label': 'Seitenbreite' }, ...widthButtons),
+    separator(),
+    el('div', { className: 'reader-tool-group', role: 'group', 'aria-label': 'Ansicht' }, sourceToggle)
+  );
 
   const toolbar = el(
     'div',
@@ -200,7 +276,7 @@ export async function createMarkdownDocument({ name, text, container = null, onD
     },
     ...toolbarItems
   );
-  wireRovingFocusFallback(toolbar, () => Array.from(toolbar.querySelectorAll('button')));
+  wireRovingFocusFallback(toolbar, () => Array.from(toolbar.querySelectorAll('button')).filter((b) => !b.closest('[hidden]')));
 
   const element = el(
     'section',
@@ -229,7 +305,9 @@ export async function createMarkdownDocument({ name, text, container = null, onD
     },
     onOpenLink,
     onSelectionChange: () => {
-      if (editor) syncPressedStates();
+      if (!editor) return;
+      syncPressedStates();
+      syncTableState();
     }
   });
 
@@ -259,6 +337,30 @@ export async function createMarkdownDocument({ name, text, container = null, onD
     for (const { btn, mark } of buttons.values()) {
       if (mark) btn.setAttribute('aria-pressed', String(editor.isMarkActive(mark)));
     }
+  }
+
+  function syncTableState() {
+    const info = mode === 'rich' ? editor.tableInfo() : null;
+    const show = Boolean(info);
+    if (tableGroup.hidden === show) {
+      // Fokus nicht in einer gleich ausgeblendeten Gruppe zurücklassen
+      if (!show && tableGroup.contains(document.activeElement)) editor.focus();
+      tableGroup.hidden = !show;
+      tableSeparator.hidden = !show;
+    }
+    if (!info) return;
+    for (const { btn, item } of tableButtons) {
+      if (item.align) btn.setAttribute('aria-pressed', String(info.align === item.align));
+      btn.setAttribute('aria-disabled', String(item.guard ? !info[item.guard] : false));
+    }
+  }
+
+  function runTableCommand(item) {
+    if (mode !== 'rich') return;
+    const info = editor.tableInfo();
+    if (!info || (item.guard && !info[item.guard])) return;
+    editor.runTable(item.cmd);
+    syncTableState();
   }
 
   async function runToolbarCommand(cmd) {
@@ -293,6 +395,7 @@ export async function createMarkdownDocument({ name, text, container = null, onD
     for (const { btn } of buttons.values()) {
       btn.setAttribute('aria-disabled', String(isSource));
     }
+    syncTableState();
     if (isSource) sourceArea.focus();
     else editor.focus();
     syncDirty();
@@ -300,6 +403,8 @@ export async function createMarkdownDocument({ name, text, container = null, onD
 
   return {
     element,
+    /** Hebt die gewählte Seitenbreite in der Werkzeugleiste hervor (Breite selbst setzt das CSS). */
+    setPageWidth: syncPageWidth,
     /** Aktueller Dateiinhalt; ohne Änderung exakt der geladene bzw. zuletzt gespeicherte Text. */
     getText: currentText,
     isDirty: () => lastDirty,

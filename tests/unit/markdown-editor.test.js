@@ -115,3 +115,59 @@ describe('Markdown-Dokument (Toolbar + Editor)', () => {
     doc.destroy();
   });
 });
+
+describe('Tabellen bearbeiten', () => {
+  const TABLE = ['| Name | Wert |', '|---|---|', '| a | 1 |', ''].join('\n');
+
+  async function openInCell(markdown, cellText) {
+    const { editor, root } = await openEditor(markdown);
+    const { TextSelection } = await import('@milkdown/kit/prose/state');
+    const view = editor.getView();
+    const cell = [...root.querySelectorAll('td, th')].find((c) => c.textContent === cellText);
+    const pos = view.posAtDOM(cell, 0);
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))));
+    return { editor, root, view };
+  }
+
+  it('zeigt Ausrichtung als Klasse statt Inline-Style und schreibt sie als GFM zurück', async () => {
+    const { editor, root } = await openInCell(TABLE, '1');
+    expect(root.querySelector('[style]')).toBeNull();
+    expect(editor.tableInfo()).toMatchObject({ row: 1, col: 1, rows: 2, cols: 2, align: 'left', canDeleteRow: false });
+    expect(editor.runTable('alignRight')).toBe(true);
+    expect([...root.querySelectorAll('td, th')].filter((c) => c.classList.contains('md-align-right'))).toHaveLength(2);
+    expect(editor.getMarkdown()).toMatch(/\| ?-+: ?\|/);
+  });
+
+  it('fügt Zeilen und Spalten ein und schützt Kopfzeile und letzte Datenzeile', async () => {
+    const { editor, root } = await openInCell(TABLE, 'a');
+    expect(editor.runTable('deleteRow')).toBe(false); // einzige Datenzeile
+    expect(editor.runTable('rowBelow')).toBe(true);
+    expect(editor.runTable('colRight')).toBe(true);
+    expect(root.querySelectorAll('tr')).toHaveLength(3);
+    expect(root.querySelectorAll('tr')[0].children).toHaveLength(3);
+    expect(editor.getMarkdown()).not.toContain(':-'); // neue Spalte ohne erzwungene Ausrichtung
+    expect(editor.tableInfo().canDeleteRow).toBe(true);
+    expect(editor.runTable('deleteRow')).toBe(true);
+    expect(root.querySelectorAll('tr')).toHaveLength(2);
+  });
+
+  it('Enter in der letzten Zeile legt eine neue Zeile an und bleibt in der Tabelle', async () => {
+    const { editor, root, view } = await openInCell(TABLE, '1');
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    view.someProp('handleKeyDown', (f) => f(view, event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(root.querySelectorAll('tr')).toHaveLength(3);
+    expect(editor.tableInfo()).toMatchObject({ row: 2, col: 1 });
+  });
+});
+
+describe('Seitenbreite', () => {
+  it('normalisiert unbekannte Werte und merkt sich die Wahl', async () => {
+    const { normalizePageWidth, loadPageWidth, savePageWidth } = await import('../../src/documents/markdown/page-width.js');
+    expect(normalizePageWidth('wide')).toBe('wide');
+    expect(normalizePageWidth('<script>')).toBe('normal');
+    expect(savePageWidth('full')).toBe('full');
+    expect(loadPageWidth()).toBe('full');
+    savePageWidth('normal');
+  });
+});

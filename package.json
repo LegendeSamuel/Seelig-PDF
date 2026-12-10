@@ -1,6 +1,6 @@
 {
   "name": "seelig-pdf",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "100% client-side, security-hardened PDF toolkit in Seelig Designs look",
   "type": "module",

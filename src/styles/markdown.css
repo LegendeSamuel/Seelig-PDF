@@ -3,6 +3,24 @@
    (beide MIT) übernommen und auf die Design-Tokens umgestellt. */
 
 /* ---------- Arbeitsfläche ---------- */
+/* Seitenbreite (Werkzeugleiste „Seitenbreite“, gespeichert in den Reader-Einstellungen).
+   Normal bleibt bei etwa 80 Zeichen pro Zeile; breiter ist eine bewusste Wahl. */
+.md-workspace {
+  --md-page-width: 78ch;
+}
+
+.md-workspace[data-page-width="narrow"] {
+  --md-page-width: 62ch;
+}
+
+.md-workspace[data-page-width="wide"] {
+  --md-page-width: 120ch;
+}
+
+.md-workspace[data-page-width="full"] {
+  --md-page-width: 100%;
+}
+
 .md-workspace {
   flex: 1 1 auto;
   min-height: 0;
@@ -53,7 +71,7 @@
 }
 
 .md-page {
-  max-inline-size: 78ch;
+  max-inline-size: var(--md-page-width);
   margin-inline: auto;
 }
 
@@ -314,6 +332,19 @@ img.ProseMirror-separator {
   text-align: start;
 }
 
+.md-editor-surface .md-align-center {
+  text-align: center;
+}
+
+.md-editor-surface .md-align-right {
+  text-align: end;
+}
+
+.md-toolbar .reader-separator[hidden],
+.md-table-group[hidden] {
+  display: none;
+}
+
 .md-editor-surface .column-resize-handle {
   position: absolute;
   inset-block: 0;
@@ -358,7 +389,8 @@ img.ProseMirror-separator {
   min-height: 0;
   inline-size: 100%;
   resize: none;
-  padding: var(--space-3) max(var(--space-2), calc((100% - 90ch) / 2));
+  padding-block: var(--space-3);
+  padding-inline: max(var(--space-2), calc((100% - var(--md-page-width)) / 2));
   border: none;
   border-radius: 0;
   background: var(--bg);

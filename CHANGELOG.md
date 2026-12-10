@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.0
+- **Seitenbreite im Markdown-Viewer einstellbar:** Schmal, Normal, Breit oder volle Fensterbreite, direkt in der Werkzeugleiste. Die Wahl gilt für alle Markdown-Tabs und bleibt gespeichert; die Quelltext-Ansicht folgt derselben Breite
+- **Tabellen bequemer bearbeiten:** Steht der Cursor in einer Tabelle, erscheint die Gruppe „Tabelle“ mit Zeile/Spalte einfügen und löschen, Spaltenausrichtung (links, zentriert, rechts) und Tabelle löschen. Kopfzeile und letzte Datenzeile bleiben geschützt
+- `Enter` springt in einer Tabelle in die Zelle darunter und legt am Ende eine neue Zeile an, `Tab` in der letzten Zelle hängt eine Zeile an, `Strg+Enter` verlässt die Tabelle
+- Ausgerichtete Tabellenspalten werden jetzt auch im Editor ausgerichtet angezeigt (über CSS-Klassen statt Inline-Style, CSP bleibt unverändert); neu eingefügte Spalten bleiben im Markdown ohne erzwungene Ausrichtung (`---`)
+- **Eigenes Datei-Icon für Markdown** (blau mit „MD“) im Windows-Installer (NSIS); PDF-Dateien behalten ihr orangefarbenes Icon. Die Icons werden per Installer-Hook gesetzt und mit `node scripts/generate-icons.mjs --only=file-icons` erzeugt
+
 ## v1.3.0
 - **Markdown-Dateien (`.md`, `.markdown`) öffnen und bearbeiten:** eigener Tab-Typ im Reader mit WYSIWYG-Editor (Milkdown/ProseMirror). Überschriften, Listen, Aufgaben, Tabellen, Zitate, Code und Links erscheinen gerendert, ohne sichtbare `#` oder `**`
 - Werkzeugleiste für Absatzformate, Fett/Kursiv/Durchgestrichen/Code, Link, Listen, Aufgaben, Zitat, Code-Block, Tabelle, Trennlinie und Rückgängig; Umschalter **Quelltext** für die rohe Datei

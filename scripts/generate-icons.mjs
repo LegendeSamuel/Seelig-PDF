@@ -13,6 +13,17 @@ const CONCEPTS = {
   'pdf-dark': 'pdf-file-icon-dark.svg'
 };
 
+// Datei-Typ-Icons für den Windows-Explorer (der Installer registriert sie per NSIS-Hook)
+const FILE_ICONS = [
+  { svg: 'pdf-file-icon-dark.svg', ico: 'pdf-file.ico', preview: 'pdf-file-icon-dark-preview.png' },
+  { svg: 'md-file-icon-dark.svg', ico: 'md-file.ico', preview: 'md-file-icon-dark-preview.png' }
+];
+const ICO_SIZES = [16, 32, 48, 64, 128, 256];
+
+function onlyFileIcons() {
+  return process.argv.includes('--only=file-icons');
+}
+
 function parseConceptArg() {
   const arg = process.argv.find((a) => a.startsWith('--concept='));
   const val = (arg ? arg.split('=')[1] : 'pdf-dark').toLowerCase();
@@ -91,14 +102,29 @@ async function renderSvgSizes(page, svgString, sizes) {
   return results;
 }
 
+async function writeFileIcons(page) {
+  for (const { svg, ico, preview } of FILE_ICONS) {
+    const source = fs.readFileSync(path.join(CONCEPTS_DIR, svg), 'utf8');
+    const rendered = await renderSvgSizes(page, source, [...ICO_SIZES, 512]);
+    fs.writeFileSync(path.join(TAURI_ICONS_DIR, ico), packIcoFromPngBuffers(rendered.filter((r) => r.size <= 256)));
+    fs.writeFileSync(path.join(CONCEPTS_DIR, preview), rendered.find((r) => r.size === 512).pngBuffer);
+  }
+}
+
 async function main() {
-  const chosen = parseConceptArg();
+  const fileIconsOnly = onlyFileIcons();
+  const chosen = fileIconsOnly ? null : parseConceptArg();
   fs.mkdirSync(TAURI_ICONS_DIR, { recursive: true });
 
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
 
   try {
+    if (fileIconsOnly) {
+      await writeFileIcons(page);
+      console.log('Generated file-type icons only (pdf-file.ico, md-file.ico); app icons unchanged.');
+      return;
+    }
     // 1. Render 512px previews for all concepts
     for (const [key, filename] of Object.entries(CONCEPTS)) {
       const svg = fs.readFileSync(path.join(CONCEPTS_DIR, filename), 'utf8');
@@ -123,10 +149,8 @@ async function main() {
     );
     fs.writeFileSync(path.join(TAURI_ICONS_DIR, 'icon.ico'), appIco);
 
-    // 3. Build Windows Explorer .pdf file-type icon (matching dark style)
-    const pdfSvg = fs.readFileSync(path.join(CONCEPTS_DIR, 'pdf-file-icon-dark.svg'), 'utf8');
-    const renderedPdf = await renderSvgSizes(page, pdfSvg, [16, 32, 48, 64, 128, 256]);
-    fs.writeFileSync(path.join(TAURI_ICONS_DIR, 'pdf-file.ico'), packIcoFromPngBuffers(renderedPdf));
+    // 3. Windows-Explorer-Icons für .pdf und .md (gleicher dunkler Stil)
+    await writeFileIcons(page);
 
     console.log(`Generated icon previews and active Tauri icons using "${chosen}".`);
   } finally {
