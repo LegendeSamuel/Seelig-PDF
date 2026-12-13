@@ -177,7 +177,7 @@ test.describe('Keyboard Shortcuts, Ctrl+Wheel Zoom & Shortcut Settings', () => {
     // Rebind view-sidebar to Alt+B
     await sidebarEditBtn.click();
     await page.keyboard.press('Alt+b');
-    await expect(page.locator('[data-shortcut-id="view-sidebar"] .shortcut-binding-cell')).toContainText('Alt');
+    await expect(page.locator('[data-shortcut-id="view-sidebar"] .shortcut-binding-cell')).toContainText(/Alt|⌥/);
     await expect(page.locator('[data-shortcut-id="view-sidebar"] .shortcut-binding-cell')).toContainText('B');
 
     // Test conflict banner when binding to Mod+P (conflicts with file-print)
@@ -190,7 +190,7 @@ test.describe('Keyboard Shortcuts, Ctrl+Wheel Zoom & Shortcut Settings', () => {
     // Close settings and verify Alt+B now toggles sidebar & menu hint updated
     await page.click('#settings-done-btn');
     await expect(settingsDialog).toBeHidden();
-    await expect(page.locator('[data-shortcut-hint="view-sidebar"]')).toHaveText('Alt+B');
+    await expect(page.locator('[data-shortcut-hint="view-sidebar"]')).toHaveText(/^(?:Alt|⌥)\+B$/);
     await page.keyboard.press('Alt+b');
     await expect(page.locator('.reader-sidebar')).toBeHidden();
     await page.keyboard.press('Alt+b');
