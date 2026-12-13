@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.5.0
+- **Stufenloses Zoomen & Panning im PDF-Reader:** Zoomen per `Strg + Mausrad` oder Trackpad-Pinch (auf den Mauszeiger zentriert, Scroll-Position bleibt erhalten), horizontales Scrollen mit `Umschalt + Mausrad` sowie Hand-Werkzeug per `Leertaste + Ziehen` oder `Mittelklick + Ziehen`. Unter Windows sind WebView2-Zoomkontrolle und Pinch-Zoom deaktiviert, damit nie die App-Oberfläche mitskaliert
+- **Vollständige PDF-, Tab-, Hub- und Werkzeug-Shortcuts:** `Strg+1` (100 %), `Strg+2` (Ganze Seite), `Strg+0` (Breite), `R` / `Umschalt+R` (±90° drehen), `F9` (Seitenleiste), `Alt+S` (Split-View), `Alt+N` / `Alt+L` (Lesemodus & Seitenlayout wechseln), `Strg+G` (Gehe zu Seite), `Alt+←` / `Alt+→` (Sprungverlauf), `F3` / `Umschalt+F3` / `Esc` (Suche auch außerhalb des Suchfelds), `Strg+Tab` / `Alt+1..9` (Tab-Wechsel), `Strg+Umschalt+T` (zuletzt geschlossenen Tab wiederherstellen), `/` / `Strg+F` in der Werkzeug-Übersicht sowie `Strg+Z` und `←`/`→` in den interaktiven Canvas-Werkzeugen
+- **Suche und Shortcuts im Markdown-Tab:** Eigene Suchleiste (`Strg+F`, `F3`, `Umschalt+F3`, `Esc`) für gerenderte Ansicht und Quelltext, `Strg+K` für den Link-Dialog und `Strg+Umschalt+M` zum Umschalten der Quelltext-Ansicht
+- **Neue Einstellungsseite „Tastaturkürzel“:** Erreichbar über `F1`, **Hilfe → Tastaturkürzel …** oder den zweiten Tab im Einstellungsdialog (`Strg+,`) – mit Live-Filter, freier Tastenbelegung, Konfliktprüfung, Zurücksetzen, Übersicht fester Gesten und dynamisch aktualisierten Menü-Hinweisen
+
 ## v1.4.0
 - **Seitenbreite im Markdown-Viewer einstellbar:** Schmal, Normal, Breit oder volle Fensterbreite, direkt in der Werkzeugleiste. Die Wahl gilt für alle Markdown-Tabs und bleibt gespeichert; die Quelltext-Ansicht folgt derselben Breite
 - **Tabellen bequemer bearbeiten:** Steht der Cursor in einer Tabelle, erscheint die Gruppe „Tabelle“ mit Zeile/Spalte einfügen und löschen, Spaltenausrichtung (links, zentriert, rechts) und Tabelle löschen. Kopfzeile und letzte Datenzeile bleiben geschützt
