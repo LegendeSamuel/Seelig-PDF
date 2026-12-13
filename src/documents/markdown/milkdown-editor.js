@@ -260,6 +260,42 @@ export async function createMilkdownEditor({ root, markdown, onChange = () => {}
     tableInfo: () => editor.action((ctx) => getTableInfo(ctx.get(editorViewCtx).state)),
     /** ProseMirror-View (für Tests und eng verwandte Module). */
     getView: () => editor.action((ctx) => ctx.get(editorViewCtx)),
+    findMatches(query) {
+      const needle = String(query || '').trim().toLowerCase();
+      if (!needle) return [];
+      return editor.action((ctx) => {
+        const { doc } = ctx.get(editorViewCtx).state;
+        const matches = [];
+        doc.descendants((node, pos) => {
+          if (!node.isText || !node.text) return;
+          const hay = node.text.toLowerCase();
+          let idx = hay.indexOf(needle);
+          while (idx !== -1) {
+            matches.push({ from: pos + idx, to: pos + idx + needle.length });
+            idx = hay.indexOf(needle, idx + needle.length);
+          }
+        });
+        return matches;
+      });
+    },
+    selectRange(from, to) {
+      return editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const docSize = view.state.doc.content.size;
+        const safeFrom = Math.max(0, Math.min(docSize, from));
+        const safeTo = Math.max(safeFrom, Math.min(docSize, to));
+        const sel = TextSelection.create(view.state.doc, safeFrom, safeTo);
+        view.dispatch(view.state.tr.setSelection(sel).scrollIntoView());
+        try {
+          const domInfo = view.domAtPos(safeFrom);
+          const elNode = domInfo.node?.nodeType === 1 ? domInfo.node : domInfo.node?.parentElement;
+          elNode?.scrollIntoView?.({ block: 'nearest' });
+        } catch {
+          // ignore
+        }
+        return true;
+      });
+    },
     hasSelection: () => editor.action((ctx) => !ctx.get(editorViewCtx).state.selection.empty),
     focus: () => editor.action((ctx) => ctx.get(editorViewCtx).focus()),
     destroy: () => editor.destroy()

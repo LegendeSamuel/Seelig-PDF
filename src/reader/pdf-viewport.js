@@ -24,6 +24,7 @@ export function buildSpreadLayout(numPages, viewMode = 'single') {
 
 export function createPdfViewport({
   onCurrentPageChange = () => {},
+  onZoomChange = () => {},
   onError = () => {}
 } = {}) {
   const scroller = el('div', { className: 'reader-viewport-scroller', tabindex: '0' });
@@ -31,10 +32,12 @@ export function createPdfViewport({
   scroller.appendChild(pagesHost);
 
   let pdfDoc = null;
+  let lastBuiltDoc = null;
   let currentMode = 'single';
   let currentReadingMode = 'original';
   let currentZoom = 1;
   let currentZoomMode = 'fit-width'; // 'fit-width' | 'fit-page' | 'custom'
+  let lastComputedScale = 1;
   let currentRotation = 0;
   let searchQuery = '';
   let searchMatches = [];
@@ -44,6 +47,13 @@ export function createPdfViewport({
   const pageSlots = new Map(); // pageNum -> { wrap, canvas, textLayer, renderState, baseWidth, baseHeight }
   const activeRenderQueue = new Set();
   let renderGeneration = 0;
+
+  let wheelTimer = null;
+  let pendingWheelZoom = null;
+  let wheelBaseScale = null;
+  let spacePanActive = false;
+  let panPanned = false;
+  let panState = null;
 
   function computeScaleForPage(baseW, baseH) {
     const availW = Math.max(220, scroller.clientWidth - (currentMode === 'single' ? 48 : 96));
@@ -146,7 +156,32 @@ export function createPdfViewport({
     }
   }
 
-  async function buildDomSlots() {
+  function cancelPendingWheelZoom() {
+    if (wheelTimer) {
+      clearTimeout(wheelTimer);
+      wheelTimer = null;
+    }
+    pendingWheelZoom = null;
+    wheelBaseScale = null;
+    pagesHost.style.transform = '';
+    pagesHost.style.transformOrigin = '';
+  }
+
+  async function buildDomSlots({ anchor = null } = {}) {
+    const docRef = pdfDoc;
+    let scrollPreserve = null;
+    if (docRef && docRef === lastBuiltDoc && pageSlots.size > 0) {
+      const rect = scroller.getBoundingClientRect();
+      const relX = anchor ? Math.max(0, Math.min(scroller.clientWidth, anchor.clientX - rect.left)) : scroller.clientWidth / 2;
+      const relY = anchor ? Math.max(0, Math.min(scroller.clientHeight, anchor.clientY - rect.top)) : scroller.clientHeight / 2;
+      scrollPreserve = {
+        relX,
+        relY,
+        ratioX: (scroller.scrollLeft + relX) / Math.max(1, scroller.scrollWidth),
+        ratioY: (scroller.scrollTop + relY) / Math.max(1, scroller.scrollHeight)
+      };
+    }
+
     const gen = ++renderGeneration;
     activeRenderQueue.clear();
     if (observer) {
@@ -155,8 +190,10 @@ export function createPdfViewport({
     }
     clear(pagesHost);
     pageSlots.clear();
-    const docRef = pdfDoc;
-    if (!docRef) return;
+    if (!docRef) {
+      lastBuiltDoc = null;
+      return;
+    }
 
     const firstPage = await docRef.getPage(1);
     const firstRot = (firstPage.rotate + currentRotation) % 360;
@@ -165,6 +202,7 @@ export function createPdfViewport({
     if (gen !== renderGeneration || pdfDoc !== docRef) return;
 
     const estScale = computeScaleForPage(baseVp.width, baseVp.height);
+    lastComputedScale = estScale;
     const estW = Math.round(baseVp.width * estScale);
     const estH = Math.round(baseVp.height * estScale);
 
@@ -190,6 +228,12 @@ export function createPdfViewport({
         spreadRow.appendChild(wrap);
       }
       pagesHost.appendChild(spreadRow);
+    }
+
+    lastBuiltDoc = docRef;
+    if (scrollPreserve) {
+      scroller.scrollLeft = Math.max(0, scrollPreserve.ratioX * scroller.scrollWidth - scrollPreserve.relX);
+      scroller.scrollTop = Math.max(0, scrollPreserve.ratioY * scroller.scrollHeight - scrollPreserve.relY);
     }
 
     const visibleSet = new Set();
@@ -223,6 +267,7 @@ export function createPdfViewport({
   }
 
   async function setDocument(doc, { initialPage = 1 } = {}) {
+    cancelPendingWheelZoom();
     pdfDoc = doc;
     await buildDomSlots();
     if (initialPage > 1) {
@@ -261,6 +306,7 @@ export function createPdfViewport({
       applyReadingModeClass();
     }
     if (needsRebuild && pdfDoc) {
+      cancelPendingWheelZoom();
       await buildDomSlots();
     }
   }
@@ -280,11 +326,144 @@ export function createPdfViewport({
     }
   }
 
-  function getResolvedZoomPercent() {
-    const firstSlot = pageSlots.get(1);
-    if (!firstSlot || !pdfDoc) return Math.round(currentZoom * 100);
-    return Math.round((parseFloat(firstSlot.wrap.style.width) / 595.28) * 100);
+  function getResolvedScale() {
+    if (!pdfDoc) return currentZoom;
+    if (currentZoomMode === 'custom') return currentZoom;
+    return lastComputedScale || currentZoom;
   }
+
+  function getResolvedZoomPercent() {
+    return Math.round(getResolvedScale() * 100);
+  }
+
+  function setSpacePanMode(active) {
+    const next = Boolean(active);
+    if (next && !spacePanActive) {
+      panPanned = false;
+    }
+    spacePanActive = next;
+    scroller.classList.toggle('is-pan-ready', next);
+  }
+
+  function didPanSinceSpace() {
+    return panPanned;
+  }
+
+  function scrollByViewport(direction) {
+    const step = Math.max(120, Math.round(scroller.clientHeight * 0.88));
+    scroller.scrollBy({ top: step * direction, behavior: 'auto' });
+  }
+
+  function canScrollHorizontally() {
+    return scroller.scrollWidth > scroller.clientWidth + 4;
+  }
+
+  function onWheel(e) {
+    if (!pdfDoc) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const base = pendingWheelZoom ?? (currentZoomMode === 'custom' ? currentZoom : getResolvedScale());
+      if (wheelBaseScale === null) wheelBaseScale = base;
+
+      let delta = e.deltaY;
+      if (e.deltaMode === 1) delta *= 32;
+      else if (e.deltaMode === 2) delta *= 200;
+      delta = Math.max(-120, Math.min(120, delta));
+
+      const factor =
+        e.deltaMode === 0 && Math.abs(e.deltaY) < 40
+          ? Math.exp(-delta * 0.008)
+          : (e.deltaY < 0 ? 1.12 : 1 / 1.12);
+
+      const nextZoom = Math.max(0.3, Math.min(3, Math.round(base * factor * 100) / 100));
+      pendingWheelZoom = nextZoom;
+
+      const ratio = nextZoom / Math.max(0.1, wheelBaseScale);
+      const rect = pagesHost.getBoundingClientRect();
+      const originX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const originY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      pagesHost.style.transformOrigin = `${originX}px ${originY}px`;
+      pagesHost.style.transform = `scale(${ratio})`;
+
+      onZoomChange(nextZoom, 'custom');
+
+      const anchor = { clientX: e.clientX, clientY: e.clientY };
+      if (wheelTimer) clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(() => {
+        wheelTimer = null;
+        const committed = pendingWheelZoom;
+        pendingWheelZoom = null;
+        wheelBaseScale = null;
+        pagesHost.style.transform = '';
+        pagesHost.style.transformOrigin = '';
+        if (committed !== null && pdfDoc) {
+          currentZoom = committed;
+          currentZoomMode = 'custom';
+          buildDomSlots({ anchor }).catch(() => {});
+        }
+      }, 90);
+      return;
+    }
+
+    if (e.shiftKey && !e.altKey && e.deltaY !== 0 && e.deltaX === 0) {
+      if (scroller.scrollWidth > scroller.clientWidth + 2) {
+        e.preventDefault();
+        scroller.scrollLeft += e.deltaY;
+      }
+    }
+  }
+
+  function onPointerDown(e) {
+    if (!pdfDoc) return;
+    const isMiddle = e.button === 1;
+    const isSpaceLeft = e.button === 0 && spacePanActive;
+    if (!isMiddle && !isSpaceLeft) return;
+    e.preventDefault();
+    panState = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startLeft: scroller.scrollLeft,
+      startTop: scroller.scrollTop,
+      moved: false
+    };
+    scroller.classList.add('is-panning');
+    try {
+      scroller.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!panState || e.pointerId !== panState.pointerId) return;
+    const dx = e.clientX - panState.startX;
+    const dy = e.clientY - panState.startY;
+    if (!panState.moved && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+      panState.moved = true;
+      if (spacePanActive) panPanned = true;
+    }
+    scroller.scrollLeft = panState.startLeft - dx;
+    scroller.scrollTop = panState.startTop - dy;
+  }
+
+  function endPan(e) {
+    if (!panState) return;
+    if (e && e.pointerId !== undefined && e.pointerId !== panState.pointerId) return;
+    try {
+      if (panState.pointerId !== undefined) scroller.releasePointerCapture(panState.pointerId);
+    } catch {
+      // ignore
+    }
+    panState = null;
+    scroller.classList.remove('is-panning');
+  }
+
+  scroller.addEventListener('wheel', onWheel, { passive: false });
+  scroller.addEventListener('pointerdown', onPointerDown);
+  scroller.addEventListener('pointermove', onPointerMove);
+  scroller.addEventListener('pointerup', endPan);
+  scroller.addEventListener('pointercancel', endPan);
 
   let lastScrollerW = 0;
   let resizeTimer = null;
@@ -311,6 +490,12 @@ export function createPdfViewport({
   function destroy() {
     renderGeneration++;
     activeRenderQueue.clear();
+    cancelPendingWheelZoom();
+    scroller.removeEventListener('wheel', onWheel);
+    scroller.removeEventListener('pointerdown', onPointerDown);
+    scroller.removeEventListener('pointermove', onPointerMove);
+    scroller.removeEventListener('pointerup', endPan);
+    scroller.removeEventListener('pointercancel', endPan);
     if (resizeObs) resizeObs.disconnect();
     if (resizeTimer) clearTimeout(resizeTimer);
     if (observer) observer.disconnect();
@@ -321,6 +506,7 @@ export function createPdfViewport({
     pageSlots.clear();
     clear(pagesHost);
     pdfDoc = null;
+    lastBuiltDoc = null;
   }
 
   return {
@@ -329,7 +515,12 @@ export function createPdfViewport({
     scrollToPage,
     setLayoutOptions,
     setSearchHighlights,
+    getResolvedScale,
     getResolvedZoomPercent,
+    setSpacePanMode,
+    didPanSinceSpace,
+    scrollByViewport,
+    canScrollHorizontally,
     refit,
     destroy
   };

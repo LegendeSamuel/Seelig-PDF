@@ -33,14 +33,14 @@
         >Datei</button>
         <div id="menu-file" popover="auto" class="app-menu-popover">
           <div focusgroup="menu nomemory" aria-labelledby="menu-file-trigger">
-            <button type="button" data-menu-action="file-open">PDF öffnen …<span class="hint" aria-hidden="true">Strg+O</span></button>
+            <button type="button" data-menu-action="file-open">PDF öffnen …<span class="hint" data-shortcut-hint="file-open" aria-hidden="true">Strg+O</span></button>
             <hr>
-            <button type="button" data-menu-action="file-save">Speichern<span class="hint" aria-hidden="true">Strg+S</span></button>
-            <button type="button" data-menu-action="file-save-as">Speichern unter …<span class="hint" aria-hidden="true">Strg+Umschalt+S</span></button>
-            <button type="button" data-menu-action="file-print">Drucken …<span class="hint" aria-hidden="true">Strg+P</span></button>
-            <button type="button" data-menu-action="open-settings">Einstellungen …<span class="hint" aria-hidden="true">Strg+,</span></button>
+            <button type="button" data-menu-action="file-save">Speichern<span class="hint" data-shortcut-hint="file-save" aria-hidden="true">Strg+S</span></button>
+            <button type="button" data-menu-action="file-save-as">Speichern unter …<span class="hint" data-shortcut-hint="file-save-as" aria-hidden="true">Strg+Umschalt+S</span></button>
+            <button type="button" data-menu-action="file-print">Drucken …<span class="hint" data-shortcut-hint="file-print" aria-hidden="true">Strg+P</span></button>
+            <button type="button" data-menu-action="open-settings">Einstellungen …<span class="hint" data-shortcut-hint="open-settings" aria-hidden="true">Strg+,</span></button>
             <hr>
-            <button type="button" data-menu-action="file-close-tab">Aktiven Tab schließen<span class="hint" aria-hidden="true">Strg+W</span></button>
+            <button type="button" data-menu-action="file-close-tab">Aktiven Tab schließen<span class="hint" data-shortcut-hint="tab-close" aria-hidden="true">Strg+W</span></button>
           </div>
         </div>
 
@@ -57,9 +57,9 @@
         >Ansicht</button>
         <div id="menu-view" popover="auto" class="app-menu-popover">
           <div focusgroup="menu nomemory" aria-labelledby="menu-view-trigger">
-            <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="view-fullscreen">Vollansicht<span class="hint" aria-hidden="true">F11</span></button>
-            <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="view-sidebar">Seitenleiste</button>
-            <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="view-split">Split-View</button>
+            <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="view-fullscreen">Vollansicht<span class="hint" data-shortcut-hint="view-fullscreen" aria-hidden="true">F11</span></button>
+            <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="view-sidebar">Seitenleiste<span class="hint" data-shortcut-hint="view-sidebar" aria-hidden="true">F9</span></button>
+            <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="view-split">Split-View<span class="hint" data-shortcut-hint="view-split" aria-hidden="true">Alt+S</span></button>
             <hr>
             <div role="group" aria-label="Seitenlayout">
               <button type="button" role="menuitemradio" aria-checked="true" data-menu-action="view-mode-single">Einzelseite</button>
@@ -73,8 +73,8 @@
               <button type="button" role="menuitemradio" aria-checked="false" data-menu-action="reading-mode-night">Nachtmodus</button>
             </div>
             <hr>
-            <button type="button" data-menu-action="view-search">Im Dokument suchen …<span class="hint" aria-hidden="true">Strg+F</span></button>
-            <button type="button" data-menu-action="view-rotate">Um 90° drehen<span class="hint" aria-hidden="true">R</span></button>
+            <button type="button" data-menu-action="view-search">Im Dokument suchen …<span class="hint" data-shortcut-hint="search-open" aria-hidden="true">Strg+F</span></button>
+            <button type="button" data-menu-action="view-rotate">Um 90° drehen<span class="hint" data-shortcut-hint="view-rotate-cw" aria-hidden="true">R</span></button>
           </div>
         </div>
 
@@ -117,6 +117,7 @@
         >Hilfe</button>
         <div id="menu-help" popover="auto" class="app-menu-popover">
           <div focusgroup="menu nomemory" aria-labelledby="menu-help-trigger">
+            <button type="button" data-menu-action="open-shortcuts">Tastaturkürzel …<span class="hint" data-shortcut-hint="open-shortcuts" aria-hidden="true">F1</span></button>
             <button type="button" data-menu-action="open-security">Sicherheitsarchitektur &amp; Transparenz</button>
             <button type="button" data-menu-action="open-updates">Nach Updates suchen …</button>
             <button type="button" data-menu-action="open-about">Über Seelig PDF &amp; Rechtliches</button>
@@ -218,7 +219,7 @@
     <div id="print-dialog-body" class="dialog-body"></div>
   </dialog>
 
-  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-dialog-title">
+  <dialog id="settings-dialog" class="settings-dialog" closedby="any" aria-labelledby="settings-dialog-title">
     <div class="dialog-header">
       <h1 id="settings-dialog-title">Einstellungen</h1>
       <button type="button" class="slider-btn" id="settings-dialog-close" command="close" commandfor="settings-dialog" aria-label="Einstellungen schließen">×</button>

@@ -10,6 +10,7 @@ import { wireDialogHelpers } from './ui/dialogs.js';
 import { wireUpdaterDialog } from './ui/updater-dialog.js';
 import { createCloseTabsDialog, createSettingsDialog } from './ui/settings-dialog.js';
 import { wireAppMenubar } from './ui/menubar.js';
+import { isBindingClaimedInScopes, matchShortcut, syncShortcutHints } from './ui/shortcuts.js';
 import { announceAlert, announcePolite } from './ui/announcer.js';
 import { CATEGORIES, TOOLS, getToolById } from './tools/registry.js';
 import { getWorkerPolicy } from './security/trusted-types.js';
@@ -405,6 +406,10 @@ async function init() {
 
   const settingsDialog = createSettingsDialog({
     onPrefsChange: () => activeReaderView?.syncPrefsFromStorage?.(),
+    onShortcutsChange: () => {
+      syncShortcutHints();
+      activeReaderView?.syncShortcutHints?.();
+    },
     onAnnouncePolite: announcePolite
   });
 
@@ -451,7 +456,11 @@ async function init() {
         return;
       }
       if (action === 'open-settings') {
-        settingsDialog.open();
+        settingsDialog.open('general');
+        return;
+      }
+      if (action === 'open-shortcuts') {
+        settingsDialog.open('shortcuts');
         return;
       }
       if (action === 'open-security') {
@@ -493,7 +502,7 @@ async function init() {
       else if (action === 'view-sidebar') activeReaderView.toggleSidebar();
       else if (action === 'view-split') activeReaderView.cycleSplitMode();
       else if (action === 'view-search') activeReaderView.toggleSearchBar(true);
-      else if (action === 'view-rotate') activeReaderView.rotateView();
+      else if (action === 'view-rotate') activeReaderView.rotateView(90);
       else if (action.startsWith('view-mode-')) activeReaderView.setViewMode(action.replace('view-mode-', ''));
       else if (action.startsWith('reading-mode-')) activeReaderView.setReadingMode(action.replace('reading-mode-', ''));
     },
@@ -506,6 +515,7 @@ async function init() {
       }
     }
   });
+  syncShortcutHints();
 
   if (isDesktopApp() && navUpdatesBtn && updater) {
     navUpdatesBtn.hidden = false;
@@ -539,112 +549,337 @@ async function init() {
 
   window.addEventListener('hashchange', route);
   window.addEventListener('seelig:request-close', () => closeTabsDialog.handleCloseRequest());
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (e.altKey) return;
-      if (document.querySelector('dialog[open]')) return;
 
-      const mod = e.ctrlKey || e.metaKey;
-      const code = e.code || '';
-      const key = (e.key || '').toLowerCase();
-
-      if (mod && (code === 'Comma' || key === ',')) {
-        e.preventDefault();
-        e.stopPropagation();
-        settingsDialog.open();
-        return;
+  function getActiveScopes() {
+    const scopes = ['global'];
+    if (activeReaderView) {
+      const kind = activeReaderView.getActiveDocumentKind();
+      if (kind === 'pdf' || kind === 'markdown') {
+        scopes.push('document', kind);
       }
+    } else if (window.location.hash.startsWith('#/tool/')) {
+      scopes.push('tool');
+    } else {
+      scopes.push('hub');
+    }
+    return scopes;
+  }
 
-      if (mod && (code === 'KeyO' || key === 'o')) {
-        e.preventDefault();
-        e.stopPropagation();
+  function isTextInputFocused() {
+    const activeEl = document.activeElement;
+    if (!activeEl) return false;
+    const tag = activeEl.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(activeEl.isContentEditable);
+  }
+
+  function isInteractiveControlFocused() {
+    if (isTextInputFocused()) return true;
+    const activeEl = document.activeElement;
+    if (!activeEl) return false;
+    return Boolean(
+      activeEl.closest(
+        'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]'
+      )
+    );
+  }
+
+  function dispatchShortcutAction(action) {
+    switch (action) {
+      case 'file-open':
         if (activeReaderView) {
           activeReaderView.openFilePicker();
         } else {
           window.location.hash = '#/reader';
           requestAnimationFrame(() => activeReaderView?.openFilePicker());
         }
-        return;
-      }
-
-      if (!mod && (code === 'F11' || e.key === 'F11')) {
-        e.preventDefault();
-        e.stopPropagation();
+        break;
+      case 'file-save':
+        activeReaderView?.handleSave(false);
+        break;
+      case 'file-save-as':
+        activeReaderView?.handleSave(true);
+        break;
+      case 'file-print':
+        activeReaderView?.handlePrint();
+        break;
+      case 'open-settings':
+        settingsDialog.open('general');
+        break;
+      case 'open-shortcuts':
+        settingsDialog.open('shortcuts');
+        break;
+      case 'go-hub':
+        window.location.hash = '#/';
+        break;
+      case 'go-reader':
+        window.location.hash = '#/reader';
+        break;
+      case 'tab-close':
+        activeReaderView?.closeActiveTab();
+        break;
+      case 'tab-next':
+        activeReaderView?.switchTabDelta(1);
+        break;
+      case 'tab-prev':
+        activeReaderView?.switchTabDelta(-1);
+        break;
+      case 'tab-reopen':
+        activeReaderView?.reopenLastClosedTab();
+        break;
+      case 'zoom-in':
+        activeReaderView?.adjustZoom(0.15);
+        break;
+      case 'zoom-out':
+        activeReaderView?.adjustZoom(-0.15);
+        break;
+      case 'zoom-fit-width':
+        activeReaderView?.setFitMode('fit-width');
+        break;
+      case 'zoom-actual':
+        activeReaderView?.setActualSize();
+        break;
+      case 'zoom-fit-page':
+        activeReaderView?.setFitMode('fit-page');
+        break;
+      case 'view-rotate-cw':
+        activeReaderView?.rotateView(90);
+        break;
+      case 'view-rotate-ccw':
+        activeReaderView?.rotateView(-90);
+        break;
+      case 'view-sidebar':
+        activeReaderView?.toggleSidebar();
+        break;
+      case 'view-split':
+        activeReaderView?.cycleSplitMode();
+        break;
+      case 'view-fullscreen':
         if (activeReaderView) {
           activeReaderView.toggleFullscreen();
         } else {
           window.location.hash = '#/reader';
           requestAnimationFrame(() => activeReaderView?.toggleFullscreen());
         }
+        break;
+      case 'view-cycle-reading':
+        activeReaderView?.cycleReadingMode();
+        break;
+      case 'view-cycle-layout':
+        activeReaderView?.cycleViewMode();
+        break;
+      case 'nav-prev-page':
+        activeReaderView?.jumpPageDelta(-1);
+        break;
+      case 'nav-next-page':
+        activeReaderView?.jumpPageDelta(1);
+        break;
+      case 'nav-first-page':
+        activeReaderView?.jumpToFirstPage();
+        break;
+      case 'nav-last-page':
+        activeReaderView?.jumpToLastPage();
+        break;
+      case 'nav-goto-page':
+        activeReaderView?.focusPageInput();
+        break;
+      case 'nav-history-back':
+        activeReaderView?.navigateHistory(-1);
+        break;
+      case 'nav-history-forward':
+        activeReaderView?.navigateHistory(1);
+        break;
+      case 'search-open':
+        activeReaderView?.toggleSearchBar(true);
+        break;
+      case 'search-next':
+        activeReaderView?.stepSearch(1);
+        break;
+      case 'search-prev':
+        activeReaderView?.stepSearch(-1);
+        break;
+      case 'md-search':
+        activeReaderView?.openMarkdownSearch();
+        break;
+      case 'md-search-next':
+        activeReaderView?.stepMarkdownSearch(1);
+        break;
+      case 'md-search-prev':
+        activeReaderView?.stepMarkdownSearch(-1);
+        break;
+      case 'md-link':
+        activeReaderView?.openMarkdownLinkDialog();
+        break;
+      case 'md-toggle-source':
+        activeReaderView?.toggleMarkdownSource();
+        break;
+      case 'hub-search': {
+        const searchEl = document.getElementById('tool-search');
+        if (searchEl) {
+          searchEl.focus();
+          searchEl.select();
+        }
+        break;
+      }
+      case 'tool-undo-box':
+      case 'tool-prev-page':
+      case 'tool-next-page':
+        window.dispatchEvent(new CustomEvent('seelig:tool-shortcut', { detail: { action } }));
+        break;
+      default:
+        break;
+    }
+  }
+
+  let spacePanHeld = false;
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (e.isComposing) return;
+      if (typeof e.getModifierState === 'function' && e.getModifierState('AltGraph')) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      const code = e.code || '';
+      const key = e.key || '';
+
+      if (!mod && !e.altKey && (code === 'Escape' || key === 'Escape')) {
+        if (activeReaderView?.isSearchOpen()) {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.closeActiveSearch();
+          return;
+        }
+        if (activeReaderView?.isFullscreen()) {
+          e.preventDefault();
+          e.stopPropagation();
+          activeReaderView.exitFullscreen();
+          return;
+        }
+      }
+
+      const activeScopes = getActiveScopes();
+
+      // Alt+1..9 direct tab jump
+      if (activeReaderView && readerTabStore.state.tabs.length > 0 && e.altKey && !mod && !e.shiftKey) {
+        const digitMatch = /^(?:Digit|Numpad)?([1-9])$/.exec(code) || /^([1-9])$/.exec(key);
+        if (digitMatch) {
+          const n = Number(digitMatch[1]);
+          if (!isBindingClaimedInScopes(`Alt+${n}`, activeScopes)) {
+            e.preventDefault();
+            e.stopPropagation();
+            activeReaderView.switchTabByIndex(n === 9 ? -1 : n - 1);
+            return;
+          }
+        }
+      }
+
+      const inputFocused = isTextInputFocused();
+
+      // Fixed PDF viewport scroll keys (PageDown, PageUp, Space)
+      if (activeScopes.includes('pdf') && !mod && !e.altKey) {
+        if (!inputFocused && !e.shiftKey && (key === 'PageDown' || key === 'PageUp')) {
+          if (!isBindingClaimedInScopes(key, activeScopes)) {
+            e.preventDefault();
+            e.stopPropagation();
+            activeReaderView.scrollViewport(key === 'PageDown' ? 1 : -1);
+            return;
+          }
+        }
+        if (!isInteractiveControlFocused() && (code === 'Space' || key === ' ')) {
+          const spaceBinding = e.shiftKey ? 'Shift+Space' : 'Space';
+          if (!isBindingClaimedInScopes(spaceBinding, activeScopes)) {
+            e.preventDefault();
+            if (e.shiftKey) {
+              activeReaderView.scrollViewport(-1);
+            } else if (!e.repeat) {
+              spacePanHeld = true;
+              activeReaderView.setSpacePanMode(true);
+            }
+            return;
+          }
+        }
+      }
+
+      // Quick '/' focus on Hub search
+      if (activeScopes.includes('hub') && !inputFocused && !mod && !e.altKey && key === '/') {
+        if (!isBindingClaimedInScopes('/', activeScopes)) {
+          const searchEl = document.getElementById('tool-search');
+          if (searchEl) {
+            e.preventDefault();
+            searchEl.focus();
+            searchEl.select();
+            return;
+          }
+        }
+      }
+
+      let action = matchShortcut(e, activeScopes, { isInputFocused: inputFocused });
+
+      // Built-in secondary aliases for tab management
+      if (!action && activeScopes.includes('document') && mod && !e.altKey && !e.shiftKey) {
+        if ((code === 'F4' || key === 'F4') && !isBindingClaimedInScopes('Mod+F4', activeScopes)) {
+          action = 'tab-close';
+        } else if ((code === 'PageDown' || key === 'PageDown') && !isBindingClaimedInScopes('Mod+PageDown', activeScopes)) {
+          action = 'tab-next';
+        } else if ((code === 'PageUp' || key === 'PageUp') && !isBindingClaimedInScopes('Mod+PageUp', activeScopes)) {
+          action = 'tab-prev';
+        }
+      }
+
+      if (!action) return;
+
+      // Do not hijack arrow/Home/End keys when navigating inside tablist/toolbar/menubar widgets
+      if (
+        !mod &&
+        !e.altKey &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key) &&
+        document.activeElement?.closest('[role="tablist"], [role="toolbar"], [role="menubar"], [role="menu"], [focusgroup]')
+      ) {
         return;
       }
 
-      if (!activeReaderView) return;
-      const hasTab = readerTabStore.state.tabs.length > 0;
-
-      if (mod && hasTab) {
-        if (code === 'KeyP' || key === 'p') {
-          e.preventDefault();
-          e.stopPropagation();
-          activeReaderView.handlePrint();
-          return;
-        }
-        if (code === 'KeyF' || key === 'f') {
-          e.preventDefault();
-          e.stopPropagation();
-          activeReaderView.toggleSearchBar(true);
-          return;
-        }
-        if (code === 'KeyS' || key === 's') {
-          e.preventDefault();
-          e.stopPropagation();
-          activeReaderView.handleSave(e.shiftKey);
-          return;
-        }
-        if (code === 'KeyW' || key === 'w') {
-          e.preventDefault();
-          e.stopPropagation();
-          activeReaderView.closeActiveTab();
-          return;
-        }
-        if (code === 'Equal' || code === 'NumpadAdd' || key === '+' || key === '=') {
-          e.preventDefault();
-          e.stopPropagation();
-          activeReaderView.adjustZoom(0.15);
-          return;
-        }
-        if (code === 'Minus' || code === 'NumpadSubtract' || key === '-') {
-          e.preventDefault();
-          e.stopPropagation();
-          activeReaderView.adjustZoom(-0.15);
-          return;
-        }
-        if (code === 'Digit0' || code === 'Numpad0' || key === '0') {
-          e.preventDefault();
-          e.stopPropagation();
-          activeReaderView.setFitMode('fit-width');
-          return;
-        }
+      // Let ArrowLeft/ArrowRight scroll horizontally when zoomed in inside the PDF viewport
+      if (
+        (action === 'nav-prev-page' || action === 'nav-next-page') &&
+        (key === 'ArrowLeft' || key === 'ArrowRight') &&
+        activeReaderView?.canScrollHorizontally() &&
+        document.activeElement?.closest('.reader-viewport-scroller')
+      ) {
+        return;
       }
 
-      if (mod) return;
-      const activeEl = document.activeElement;
-      const tag = activeEl?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dispatchShortcutAction(action);
+    },
+    { capture: true }
+  );
 
-      if (hasTab && (code === 'KeyR' || key === 'r')) {
-        e.preventDefault();
-        e.stopPropagation();
-        activeReaderView.rotateView();
-      } else if ((code === 'Escape' || e.key === 'Escape') && activeReaderView.isFullscreen()) {
-        e.preventDefault();
-        e.stopPropagation();
-        activeReaderView.exitFullscreen();
+  window.addEventListener(
+    'keyup',
+    (e) => {
+      if (!spacePanHeld) return;
+      if (e.code === 'Space' || e.key === ' ') {
+        spacePanHeld = false;
+        if (activeReaderView) {
+          const panned = activeReaderView.didPanSinceSpace();
+          activeReaderView.setSpacePanMode(false);
+          if (!panned && !document.querySelector('dialog[open]') && activeReaderView.getActiveDocumentKind() === 'pdf') {
+            activeReaderView.scrollViewport(1);
+          }
+        }
       }
     },
     { capture: true }
   );
+
+  window.addEventListener('blur', () => {
+    if (spacePanHeld) {
+      spacePanHeld = false;
+      activeReaderView?.setSpacePanMode(false);
+    }
+  });
 
   // Desktop launch arguments & Single-Instance explorer double-click handling
   if (isDesktopApp()) {

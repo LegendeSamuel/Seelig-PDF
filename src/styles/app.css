@@ -1328,6 +1328,190 @@ dialog::backdrop {
   gap: 1rem;
 }
 
+/* Settings Dialog Tabs & Tastaturkürzel */
+.settings-dialog {
+  max-width: min(860px, calc(100vw - 2rem));
+}
+
+.settings-tablist {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+  border-bottom: 1px solid var(--line-subtle);
+  flex: 0 0 auto;
+}
+
+.settings-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 42px;
+  padding: 0.45rem 0.95rem;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  color: var(--text-subtle);
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  background: var(--fill-hover);
+  color: var(--text);
+}
+
+.settings-tab[aria-selected="true"] {
+  color: var(--amber);
+}
+
+.settings-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid var(--amber);
+}
+
+.shortcuts-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.shortcut-search-input {
+  flex: 1 1 220px;
+  min-height: 40px !important;
+  padding: 0.45rem 0.85rem !important;
+}
+
+.shortcuts-toolbar .cta-button {
+  min-height: 40px;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+}
+
+.shortcut-group {
+  gap: 0.35rem;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.5rem 0.85rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-xs);
+  background: var(--fill-subtle);
+  border: 1px solid var(--line-subtle);
+}
+
+.shortcut-row--fixed {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.shortcut-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.shortcut-action-label {
+  color: var(--text-soft);
+  font-size: 0.9rem;
+}
+
+.shortcut-scope-badge {
+  font-size: 0.72rem;
+  color: var(--text-caption);
+  background: var(--fill-chip);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-pill);
+  padding: 0.08rem 0.5rem;
+  white-space: nowrap;
+}
+
+.shortcut-binding-cell {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.shortcut-plus {
+  font-size: 0.78rem;
+  color: var(--text-caption);
+}
+
+kbd.shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.55rem;
+  padding: 0.14rem 0.45rem;
+  background: #141414;
+  border: 1px solid var(--line-control);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.25;
+}
+
+.shortcut-unbound {
+  font-size: 0.8rem;
+  color: var(--text-caption);
+  font-style: italic;
+}
+
+.shortcut-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.shortcut-actions .tb-btn[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.shortcut-recording {
+  border-color: var(--amber) !important;
+  background: var(--accent-wash) !important;
+  color: var(--amber) !important;
+}
+
+.shortcut-conflict {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-xs);
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
+  color: var(--status-err);
+  font-size: 0.84rem;
+}
+
+.shortcut-conflict-actions {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
 /* Amber Footer Surface inside Hilfe -> Ueber Seelig PDF dialog */
 .about-dialog-body {
   padding: 0;
@@ -1479,6 +1663,15 @@ dialog::backdrop {
 
   .two-col-inputs {
     grid-template-columns: 1fr;
+  }
+
+  .shortcut-row,
+  .shortcut-row--fixed {
+    grid-template-columns: 1fr;
+  }
+
+  .shortcut-binding-cell {
+    justify-content: flex-start;
   }
 }
 

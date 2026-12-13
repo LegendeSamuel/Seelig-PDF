@@ -1,6 +1,7 @@
 // Ein Markdown-Tab: Werkzeugleiste, WYSIWYG-Fläche und umschaltbare Quelltext-Ansicht.
 // Wird erst geladen, wenn der erste Markdown-Tab aufgeht (eigener Bundle-Chunk).
 import { el } from '../../ui/dom.js';
+import { syncShortcutHints } from '../../ui/shortcuts.js';
 import { wireRovingFocusFallback } from '../../ui/roving-focus.js';
 import { createMilkdownEditor } from './milkdown-editor.js';
 import { composeMarkdownSource, endsWithNewline, normalizeLineEndings, splitMarkdownSource } from './source-format.js';
@@ -25,7 +26,7 @@ const TOOLBAR_GROUPS = [
       { cmd: 'italic', text: 'K', label: 'Kursiv (Strg+I)', mark: 'emphasis', className: 'md-tb-italic' },
       { cmd: 'strike', text: 'S', label: 'Durchgestrichen', mark: 'strike_through', className: 'md-tb-strike' },
       { cmd: 'code', text: '</>', label: 'Code im Text', mark: 'inlineCode' },
-      { cmd: 'link', text: 'Link', label: 'Link setzen oder ändern', mark: 'link' }
+      { cmd: 'link', text: 'Link', label: 'Link setzen oder ändern', mark: 'link', shortcutId: 'md-link' }
     ]
   },
   {
@@ -187,6 +188,7 @@ export async function createMarkdownDocument({
             title: item.label,
             'aria-label': item.label,
             'aria-pressed': item.mark ? 'false' : null,
+            dataset: item.shortcutId ? { shortcutTitle: item.shortcutId } : undefined,
             onClick: () => runToolbarCommand(item.cmd)
           },
           item.text
@@ -203,6 +205,7 @@ export async function createMarkdownDocument({
       className: 'tb-btn',
       'aria-pressed': 'false',
       title: 'Zwischen gerenderter Ansicht und Markdown-Quelltext wechseln',
+      dataset: { shortcutTitle: 'md-toggle-source' },
       onClick: () => setMode(mode === 'rich' ? 'source' : 'rich')
     },
     'Quelltext'
@@ -278,14 +281,34 @@ export async function createMarkdownDocument({
   );
   wireRovingFocusFallback(toolbar, () => Array.from(toolbar.querySelectorAll('button')).filter((b) => !b.closest('[hidden]')));
 
+  const searchInputId = `md-search-${Math.random().toString(36).slice(2, 9)}`;
+  const searchInput = el('input', {
+    type: 'search',
+    id: searchInputId,
+    placeholder: 'Im Markdown suchen …'
+  });
+  const searchStatus = el('span', { className: 'caption-copy' }, '0 / 0');
+  const searchBar = el(
+    'div',
+    { className: 'reader-search-bar', hidden: true },
+    el('label', { htmlFor: searchInputId, className: 'visually-hidden' }, 'Im Markdown suchen'),
+    searchInput,
+    searchStatus,
+    el('button', { type: 'button', className: 'tb-btn', 'aria-label': 'Vorheriger Treffer', onClick: () => stepSearch(-1) }, '‹'),
+    el('button', { type: 'button', className: 'tb-btn', 'aria-label': 'Nächster Treffer', onClick: () => stepSearch(1) }, '›'),
+    el('button', { type: 'button', className: 'tb-btn', 'aria-label': 'Suche schließen', onClick: () => closeSearch() }, '×')
+  );
+
   const element = el(
     'section',
     { className: 'md-document', 'aria-label': `Markdown-Dokument ${name}` },
     toolbar,
+    searchBar,
     richScroll,
     sourceArea,
     linkDialog.element
   );
+  syncShortcutHints(element);
   // Milkdown erst im eingehängten DOM erzeugen; unsichtbar, bis der Workspace den Tab zeigt.
   if (container) {
     element.hidden = true;
@@ -375,6 +398,98 @@ export async function createMarkdownDocument({
     syncPressedStates();
   }
 
+  let searchMatches = [];
+  let searchIdx = -1;
+  let lastSearchQuery = '';
+  let searchDebounce = null;
+
+  function applySearchMatch() {
+    if (searchIdx < 0 || searchIdx >= searchMatches.length) {
+      searchStatus.textContent = '0 / 0';
+      return;
+    }
+    searchStatus.textContent = `${searchIdx + 1} / ${searchMatches.length}`;
+    const match = searchMatches[searchIdx];
+    if (mode === 'source') {
+      sourceArea.setSelectionRange(match.from, match.to);
+      const before = sourceArea.value.slice(0, match.from);
+      const lineIdx = before.split('\n').length - 1;
+      const totalLines = Math.max(1, sourceArea.value.split('\n').length);
+      sourceArea.scrollTop = Math.max(0, (lineIdx / totalLines) * sourceArea.scrollHeight - sourceArea.clientHeight / 3);
+    } else {
+      editor.selectRange(match.from, match.to);
+    }
+  }
+
+  function runSearch() {
+    const query = searchInput.value.trim();
+    lastSearchQuery = query;
+    if (!query) {
+      searchMatches = [];
+      searchIdx = -1;
+      searchStatus.textContent = '0 / 0';
+      return;
+    }
+    if (mode === 'source') {
+      const hay = sourceArea.value.toLowerCase();
+      const needle = query.toLowerCase();
+      const list = [];
+      let pos = hay.indexOf(needle);
+      while (pos !== -1) {
+        list.push({ from: pos, to: pos + needle.length });
+        pos = hay.indexOf(needle, pos + needle.length);
+      }
+      searchMatches = list;
+    } else {
+      searchMatches = editor.findMatches(query);
+    }
+    searchIdx = searchMatches.length > 0 ? 0 : -1;
+    applySearchMatch();
+  }
+
+  function stepSearch(delta = 1) {
+    if (!searchMatches.length || lastSearchQuery !== searchInput.value.trim()) {
+      runSearch();
+      return;
+    }
+    searchIdx = (searchIdx + delta + searchMatches.length) % searchMatches.length;
+    applySearchMatch();
+  }
+
+  function openSearch() {
+    searchBar.hidden = false;
+    searchInput.focus();
+    searchInput.select();
+    if (searchInput.value.trim()) runSearch();
+  }
+
+  function closeSearch() {
+    if (searchBar.hidden) return;
+    searchBar.hidden = true;
+    searchMatches = [];
+    searchIdx = -1;
+    lastSearchQuery = '';
+    searchStatus.textContent = '0 / 0';
+    if (mode === 'source') sourceArea.focus();
+    else editor.focus();
+  }
+
+  searchInput.addEventListener('input', () => {
+    if (searchDebounce) clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(runSearch, 90);
+  });
+
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      stepSearch(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearch();
+    }
+  });
+
   function setMode(next) {
     if (next === mode) return;
     if (next === 'source') {
@@ -396,6 +511,7 @@ export async function createMarkdownDocument({
       btn.setAttribute('aria-disabled', String(isSource));
     }
     syncTableState();
+    if (!searchBar.hidden && searchInput.value.trim()) runSearch();
     if (isSource) sourceArea.focus();
     else editor.focus();
     syncDirty();
@@ -419,8 +535,16 @@ export async function createMarkdownDocument({
         onDirtyChange(false);
       }
     },
+    openSearch,
+    stepSearch,
+    closeSearch,
+    isSearchOpen: () => !searchBar.hidden,
+    openLinkDialog: () => runToolbarCommand('link'),
+    toggleSourceMode: () => setMode(mode === 'rich' ? 'source' : 'rich'),
+    syncShortcutHints: () => syncShortcutHints(element),
     focus: () => (mode === 'rich' ? editor.focus() : sourceArea.focus()),
     destroy() {
+      if (searchDebounce) clearTimeout(searchDebounce);
       editor.destroy();
       element.remove();
     }

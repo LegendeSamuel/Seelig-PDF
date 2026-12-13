@@ -65,6 +65,17 @@ export function createMarkdownWorkspace({ onDirtyChange, onOpenLink }) {
     return docs.get(tabId) ?? null;
   }
 
+  async function getActive() {
+    if (!visibleTabId) return null;
+    const pending = docs.get(visibleTabId);
+    if (!pending) return null;
+    try {
+      return await pending;
+    } catch {
+      return null;
+    }
+  }
+
   async function dispose(tabId) {
     const pending = docs.get(tabId);
     docs.delete(tabId);
@@ -82,5 +93,11 @@ export function createMarkdownWorkspace({ onDirtyChange, onOpenLink }) {
     hide();
   }
 
-  return { element, show, hide, get, dispose, disposeAll };
+  function syncAllShortcutHints() {
+    for (const pending of docs.values()) {
+      pending.then((doc) => doc.syncShortcutHints?.()).catch(() => {});
+    }
+  }
+
+  return { element, show, hide, get, getActive, syncAllShortcutHints, dispose, disposeAll };
 }

@@ -366,6 +366,19 @@
   padding: 1.5rem 1.25rem;
 }
 
+.reader-viewport-scroller.is-pan-ready {
+  cursor: grab;
+}
+
+.reader-viewport-scroller.is-panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.reader-viewport-scroller.is-panning .reader-text-layer {
+  pointer-events: none;
+}
+
 .reader-pages-host {
   display: flex;
   flex-direction: column;

@@ -136,6 +136,31 @@ export function createInteractivePdfStage({
   prevBtn.addEventListener('click', () => showPage(currentPage - 1));
   nextBtn.addEventListener('click', () => showPage(currentPage + 1));
 
+  function undoLastBox() {
+    if (!boxes.length) return false;
+    let removeIdx = -1;
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      if (boxes[i].pageNumber === currentPage) {
+        removeIdx = i;
+        break;
+      }
+    }
+    if (removeIdx === -1) removeIdx = boxes.length - 1;
+    boxes.splice(removeIdx, 1);
+    renderOverlays();
+    onBoxesChange(boxes);
+    return true;
+  }
+
+  function onToolShortcut(e) {
+    const action = e.detail?.action;
+    if (!pdfDoc || !action) return;
+    if (action === 'tool-undo-box') undoLastBox();
+    else if (action === 'tool-prev-page') showPage(currentPage - 1);
+    else if (action === 'tool-next-page') showPage(currentPage + 1);
+  }
+  window.addEventListener('seelig:tool-shortcut', onToolShortcut);
+
   function relCoords(e) {
     const r = overlayLayer.getBoundingClientRect();
     return {
@@ -238,12 +263,14 @@ export function createInteractivePdfStage({
       renderOverlays();
       onBoxesChange(boxes);
     },
+    undoLastBox,
     clearBoxes: () => {
       boxes = [];
       renderOverlays();
       onBoxesChange(boxes);
     },
     cleanup: async () => {
+      window.removeEventListener('seelig:tool-shortcut', onToolShortcut);
       if (pdfDoc) {
         await destroyPdfDoc(pdfDoc);
         pdfDoc = null;
